@@ -1,28 +1,42 @@
 import { describe, expect, it } from 'vitest'
-import { parseCircularMapDebugOptions } from './circularMapDebugOptions'
+import { parseCircularMapDebugOptions, resolveConceptRouterSettings } from './circularMapDebugOptions'
 
 describe('parseCircularMapDebugOptions', () => {
-  it('keeps diagnostics opt-in and defaults soft ring floors on', () => {
+  it('keeps diagnostics opt-in', () => {
     expect(parseCircularMapDebugOptions('')).toMatchObject({
-      useWasmRouter: false,
       routerProfileEnabled: false,
-      ellipticOvoidK: 0,
-      softRingFloorEnabled: true,
+      conceptMaxLeaderTurnDegrees: 75,
+      conceptRingRadiusOffsetPx: 0,
+      conceptRingCenterOffsetX: 0,
+      conceptRingCenterOffsetY: 0,
+      conceptMinRingGapPx: 30,
+      conceptStage: 'curveNarrowed',
     })
   })
 
-  it('parses router flags and clamps the ovoid asymmetry', () => {
-    expect(parseCircularMapDebugOptions('?wasmRouter=1&wasmRouterRender=1&routerProfile=1&circularRouterCompare=1&ovoidK=2&softRingFloor=0')).toMatchObject({
-      useWasmRouter: true,
-      useWasmRouterRender: true,
+  it('parses router flags', () => {
+    expect(parseCircularMapDebugOptions('?routerProfile=1')).toMatchObject({
       routerProfileEnabled: true,
-      circularRouterCompareEnabled: true,
-      ellipticOvoidK: 0.85,
-      softRingFloorEnabled: false,
     })
   })
 
-  it('treats malformed ovoid values as the neutral ellipse', () => {
-    expect(parseCircularMapDebugOptions('?ovoidK=not-a-number').ellipticOvoidK).toBe(0)
+  it('keeps saved visual controls and fills unspecified controls from defaults', () => {
+    expect(resolveConceptRouterSettings(parseCircularMapDebugOptions(''), {
+      minGap: 36, ringOffset: -24, centerOffsetY: 7, bendBalance: 'median',
+    })).toMatchObject({
+      maxTurn: 75, minGap: 36, ringOffset: -24, centerOffsetX: 0, centerOffsetY: 7, bendBalance: 'median',
+    })
+  })
+
+  it('parses concept stage and geometric controls in the documented convention', () => {
+    expect(parseCircularMapDebugOptions('?router=concept&conceptMaxTurn=100&conceptRingOffset=-24&conceptRingCenterOffsetX=-4&conceptRingCenterOffsetY=11&conceptMinRingGap=7&conceptPolarShoulderInsetPercent=8.5&conceptStage=ringSolved')).toMatchObject({
+      conceptMaxLeaderTurnDegrees: 100,
+      conceptRingRadiusOffsetPx: -24,
+      conceptRingCenterOffsetX: -4,
+      conceptRingCenterOffsetY: 11,
+      conceptMinRingGapPx: 7,
+      conceptPolarShoulderInsetPercent: 8.5,
+      conceptStage: 'ringSolved',
+    })
   })
 })

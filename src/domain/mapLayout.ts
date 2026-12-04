@@ -1,8 +1,12 @@
 import type { RestrictionSite, Topology } from './types'
-import { circularMapAngle, circularMapPolarPoint } from './circularMapGeometry'
+import { circularMapPolarPoint } from './circularMapGeometry'
 
 export type Point = { x: number; y: number }
-export type Box = { left: number; right: number; top: number; bottom: number }
+export type Box = { left: number; right: number; top: number; bottom: number; /** Vertical clearance used for callout-to-callout packing. */ verticalLabelGapPx?: number }
+export const DEFAULT_CIRCULAR_VERTICAL_LABEL_GAP_PX = 2
+export function clampCircularVerticalLabelGapPx(value: number | undefined) {
+  return Math.max(0, Math.min(8, Number.isFinite(value) ? value! : DEFAULT_CIRCULAR_VERTICAL_LABEL_GAP_PX))
+}
 export type Segment = [Point, Point]
 export type EnzymeCallout = {
   site: RestrictionSite
@@ -14,6 +18,12 @@ export type EnzymeCallout = {
   y: number
   label: string
   textAnchor: 'start' | 'end' | 'middle'
+  /** Selected curve center marks smooth circular label-box attachment and text centering. */
+  labelCurveCenter?: Point
+  /** Rendered near-side text inset used by smooth attachment toward the poles. */
+  labelCurveNearInset?: number
+  /** Offset from the SVG text baseline to the measured visible-ink center. */
+  labelInkCenterOffsetPx?: number
   box: Box
   segments: Segment[]
   /** Horizontal label offset from anchor (linear map layout). */
@@ -41,108 +51,33 @@ export type EnzymeCalloutLayoutInput = {
   labelPadding?: number
   labelWidthForSite?: (site: RestrictionSite, label: string) => number
   textHeightForSite?: (site: RestrictionSite) => number
+  textInkCenterOffsetForSite?: (site: RestrictionSite, label: string) => number
   textWidthForSite?: (site: RestrictionSite) => number
   labelPaddingForSite?: (site: RestrictionSite) => number
   rulerContactOffset?: number
   /** Already-placed callouts (e.g. enzymes) that primer labels must avoid. */
   initialPlaced?: EnzymeCallout[]
   debugLog?: (entry: Record<string, unknown>) => void
-  /** Optional diagnostic hook, called once for each elliptic core candidate evaluation. */
-  onEllipticCandidate?: () => void
-  /** Optional, side-effect-free diagnostic for final center-search decisions. */
-  onCenterSearchDebug?: (entry: Record<string, unknown>) => void
   centerX?: number
   centerY?: number
+  circularVerticalLabelGapPx?: number
   /**
-   * Dimensionless ovoid asymmetry for the elliptic router.
-   * Curve: x²/a² + y²/(b(1+λx))² = 1 with λ = ovoidK/a (x,y relative to center).
-   * 0 → true ellipse; positive fattens the 3 o'clock side; negative fattens 9 o'clock.
-   * Clamped to about ±0.85.
+   * Smallest interior angle at a leader elbow. Defaults to 90 degrees.
    */
-  ovoidK?: number
-  /** Label-placement curve used by the elliptic router. Default: ellipse. */
-  labelCurveShape?: 'ellipse' | 'arcs'
-  /**
-   * Elliptic: when false, skip horizontal travel toward each site's polar ray (labels stay on
-   * the packed oval). Default true.
-   */
-  raySlideEnabled?: boolean
-  /**
-   * Elliptic: minimum horizontal gap (px) between a sliding label and its more polar-close
-   * neighbor when the slide stops. Default 4.
-   */
-  raySlideClearancePx?: number
-  /**
-   * Elliptic: when false, skip radial implosion toward the ring after ray-slide. Default true.
-   */
-  radialImplodeEnabled?: boolean
-  /**
-   * Elliptic: min gap (px) to other labels / leaders when imploding radially. Default 4.
-   */
-  radialImplodeClearancePx?: number
-  /**
-   * Elliptic: min distance (px) from the ring edge to a label box when imploding. Default 24.
-   */
-  radialImplodeMinRingDistancePx?: number
-  /**
-   * Elliptic: preferred clearance between ring and oval at 3h/9h (mirrors the ring-gap slider).
-   * Keeps the label curve outside the ring before horizontal ray-slides move connectors inward.
-   */
-  ringGap?: number
-  /**
-   * Elliptic: horizontal px reserved for side labels when sizing the oval (`a`).
-   * When omitted, uses max(64, widest label). Pass 0 to prefer a larger ring (labels may
-   * overflow horizontally / scroll).
-   */
-  sideBudget?: number
-  /** Internal: the side budget was estimated automatically and may be relaxed for an overflow candidate. */
-  adaptiveSideBudget?: boolean
-  /** Internal: permit pole sharing for an invalid opposing-cluster fallback. */
-  allowOneSidedPoleSharing?: boolean
-  /**
-   * Elliptic: explicit horizontal distance (px) from the ring to the label oval at 3h/9h.
-   * When omitted, the router derives it from ring radius and label count.
-   */
-  ellipticHorizontalGapPx?: number
-  /**
-   * Elliptic: explicit vertical distance (px) from the ring to the label oval at 12h/6h.
-   * The router may grow beyond it when the label stack needs more vertical capacity.
-   */
-  ellipticVerticalGapPx?: number
-  /** Two-arcs mode: explicit horizontal ring-to-arc gap at 3h/9h. */
-  arcHorizontalGapPx?: number
-  /** Two-arcs mode: minimum vertical ring-to-tip gap at 12h. */
-  arcUpperVerticalGapPx?: number
-  /** Two-arcs mode: minimum vertical ring-to-tip gap at 6h. */
-  arcLowerVerticalGapPx?: number
-  /** Two-arcs mode: bluntest allowed 12h tip angle. Omit for density- and bend-optimized sizing. */
-  arcUpperTipAngleDegrees?: number
-  /** Two-arcs mode: bluntest allowed 6h tip angle. Omit for density- and bend-optimized sizing. */
-  arcLowerTipAngleDegrees?: number
-  /**
-   * Two-arcs overflow mode: after preserving the best minimum bend angle, prefer geometry
-   * that keeps labels and leaders closer to the ring instead of maximizing mean bend.
-   */
-  arcCompactOverflowLabels?: boolean
-  /** Internal: cap automatic upper/lower arc height to the current viewport before packing. */
-  arcAutoFitUpper?: boolean
-  arcAutoFitLower?: boolean
-  /** Internal automatic two-arc Bézier curvature; omitted/zero preserves circular arcs. */
-  arcCurvature?: number
-  /** Internal automatic Bézier curvature for the left/right arc sides. */
-  arcLeftCurvature?: number
-  arcRightCurvature?: number
-  /** Internal: use the inexpensive placement pass while comparing radius/arc candidates. */
-  optimizationPass?: 'coarse' | 'final'
-  /** Internal arc-overflow pass: viewport bounds are scrollable, not placement failures. */
-  allowViewportOverflow?: boolean
-  /** Internal: compact curve packing while preserving this global leader-bend floor. */
-  arcCompactMinimumBendAngle?: number
-  /**
-   * Elliptic: when true (default), nudge the ring center toward the emptiest pocket among
-   * label boxes after placement and re-anchor leaders.
-   */
-  balanceRing?: boolean
+  leaderMinInteriorDegrees?: number
+  /** Diagnostic concept-router adjustment relative to its calculated largest valid radius. */
+  conceptRingRadiusOffsetPx?: number
+  /** Manual offsets from the automatically fitted concept ring center. */
+  conceptRingCenterOffsetX?: number
+  conceptRingCenterOffsetY?: number
+  /** Minimum clearance from the concept ring centerline to occupied label boxes and viewport edges. */
+  conceptMinRingGapPx?: number
+  conceptBendBalance?: 'average' | 'median'
+  conceptPolarShoulderInsetPercent?: number
+  /** Stable upper bound used while settling concept-router feature plans. */
+  conceptRingRadiusCeiling?: number
+  conceptMinimumRingRadiusPx?: number
+
 }
 
 function resolvedCenter(input: EnzymeCalloutLayoutInput) {
@@ -155,11 +90,6 @@ function layoutMapExtents(input: EnzymeCalloutLayoutInput) {
   const width = input.mapWidth ?? input.mapSize
   const height = input.mapHeight ?? input.mapSize
   return { width, height }
-}
-
-export type EnzymeCalloutRadiusInput = Omit<EnzymeCalloutLayoutInput, 'radius'> & {
-  minRadius?: number
-  maxRadius?: number
 }
 
 type Side = 'right' | 'left'
@@ -181,59 +111,22 @@ type LayoutItem = {
 export type EnzymeCalloutLayoutResult = {
   callouts: EnzymeCallout[]
   hasPlacementFailure: boolean
-  /** Arc router intentionally expanded beyond the viewport and expects a scrollable canvas. */
+  /** Ring radius after applying the packed-label bend constraints. */
+  ringRadius?: number
+  /** Labels extend beyond the initial viewport on a scrollable canvas. */
   overflowMode?: boolean
   /**
-   * Elliptic: ring center after maximin recentering among label boxes.
+   * Ring center after recentering among label boxes.
    * When set, the plasmid backbone / polar geometry should use this instead of the layout midpoint.
    */
   ringCenter?: Point
-  /** Optional quality metrics produced by circular outside-label routers. */
-  routingQuality?: {
-    fitsViewport: boolean
-    viewportOverflowPx: number
-    /** Extra content extent outside the viewport, independent of the number of labels. */
-    canvasGrowthHorizontalPx?: number
-    canvasGrowthVerticalPx?: number
-    minBendAngle: number
-    meanBendAngle: number
-    /** Number of leaders below the routing target angle. */
-    belowTargetBendCount: number
-    /** Sum of each leader's shortfall from the routing target angle. */
-    belowTargetBendSeverity: number
-    maxLeaderLength: number
-    meanLeaderLength: number
-  }
+
 }
 
-const FEATURE_WIDTH = 15.5
 const TEXT_HEIGHT = 12
 const TEXT_WIDTH = 6
-const COLLISION_GAP = 1
+export const COLLISION_GAP = 1
 const VIEW_PADDING = 1
-const RADIAL_STUB_LENGTH = FEATURE_WIDTH * 1.2
-const MIN_LEADER_LENGTH = FEATURE_WIDTH * 3
-
-export function enzymeLabelBudget(siteCount: number, outerFeatureOffset: number, mapSize: number) {
-  if (!siteCount) return outerFeatureOffset + 88
-  const denseLabelReserve = 205 + Math.min(190, siteCount * 4)
-  return Math.min(mapSize * 0.64, outerFeatureOffset + denseLabelReserve)
-}
-
-export function chooseCircularMapRadius(input: EnzymeCalloutRadiusInput) {
-  const maxRadius = input.maxRadius ?? input.center - VIEW_PADDING - 32
-  const minRadius = Math.min(input.minRadius ?? 44, maxRadius)
-  if (!input.sites.length) return Math.max(minRadius, maxRadius)
-
-  for (let radius = maxRadius; radius >= minRadius; radius -= 3) {
-    const layoutInput = { ...input, radius }
-    const { callouts, hasPlacementFailure } = layoutEnzymeCalloutsStrict(layoutInput)
-    if (!hasPlacementFailure && !collectLayoutViolations(callouts, layoutInput).length) return radius
-  }
-
-  return minRadius
-}
-
 export function polarPoint(
   position: number,
   sequenceLength: number,
@@ -253,6 +146,15 @@ export function paddedBox(box: Box, padding = COLLISION_GAP): Box {
     top: box.top - padding,
     bottom: box.bottom + padding,
   }
+}
+
+export function calloutBoxesOverlapWithConfiguredClearance(a: Box, b: Box, configuredVerticalGap: number) {
+  const horizontalPadding = COLLISION_GAP
+  const verticalPadding = configuredVerticalGap / 2
+  return a.left - horizontalPadding < b.right + horizontalPadding &&
+    a.right + horizontalPadding > b.left - horizontalPadding &&
+    a.top - verticalPadding < b.bottom + verticalPadding &&
+    a.bottom + verticalPadding > b.top - verticalPadding
 }
 
 export function boxesOverlap(a: Box, b: Box) {
@@ -340,10 +242,30 @@ export function distancePointToSegment(point: Point, start: Point, end: Point) {
   return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy))
 }
 
-export function hasNonAcuteBend(anchor: Point, elbow: Point, connectorEnd: Point) {
+/**
+ * Elliptic circular maps allow a leader to deviate by 95° (an interior angle
+ * of 85°). Linear maps and the other circular algorithms stay at 90°. The
+ * router and the map's own validation must both read this value: when they
+ * differed, valid routes with an 89° elbow were discarded.
+ */
+export function hasNonAcuteBend(
+  anchor: Point,
+  elbow: Point,
+  connectorEnd: Point,
+  minInteriorDegrees = 90,
+) {
   const incoming = { x: anchor.x - elbow.x, y: anchor.y - elbow.y }
   const outgoing = { x: connectorEnd.x - elbow.x, y: connectorEnd.y - elbow.y }
-  return incoming.x * outgoing.x + incoming.y * outgoing.y <= 0.001
+  // The default check is the historical raw-dot test. Other thresholds compare
+  // the cosine so a long leader and a short one share one angle limit.
+  if (minInteriorDegrees === 90) {
+    return incoming.x * outgoing.x + incoming.y * outgoing.y <= 0.001
+  }
+  const incomingLength = Math.hypot(incoming.x, incoming.y)
+  const outgoingLength = Math.hypot(outgoing.x, outgoing.y)
+  if (incomingLength < 1e-6 || outgoingLength < 1e-6) return true
+  const cosine = (incoming.x * outgoing.x + incoming.y * outgoing.y) / (incomingLength * outgoingLength)
+  return cosine <= Math.cos((minInteriorDegrees * Math.PI) / 180) + 1e-6
 }
 
 export type LeaderBendAngleStats = {
@@ -400,366 +322,26 @@ export function boxIntersectsFeatureRing(box: Box, center: Point, protectedRadiu
   return distancePointToBox(center, box) < protectedRadius
 }
 
-function itemForSite(site: RestrictionSite, index: number, input: EnzymeCalloutLayoutInput): LayoutItem {
-  const normalized = site.start / input.sequenceLength
-  let quarter: Quarter
-  let progress: number
-  if (normalized <= 0.25) {
-    quarter = 'upper-right'
-    progress = (0.25 - normalized) / 0.25
-  } else if (normalized <= 0.5) {
-    quarter = 'lower-right'
-    progress = (normalized - 0.25) / 0.25
-  } else if (normalized <= 0.75) {
-    quarter = 'lower-left'
-    progress = (0.75 - normalized) / 0.25
-  } else {
-    quarter = 'upper-left'
-    progress = (normalized - 0.75) / 0.25
-  }
-
-  const anchorOffset = input.rulerContactOffset ?? 3
-  const elbowOffset = anchorOffset + RADIAL_STUB_LENGTH
-  const side: Side = quarter === 'upper-right' || quarter === 'lower-right' ? 'right' : 'left'
-  const label = input.labelForSite ? input.labelForSite(site) : `${site.enzyme.name} (${site.start + 1})`
-  const textHeight = input.textHeightForSite ? input.textHeightForSite(site) : input.textHeight ?? TEXT_HEIGHT
-  const textWidth = input.textWidthForSite ? input.textWidthForSite(site) : input.textWidth ?? TEXT_WIDTH
-  const labelPadding = input.labelPaddingForSite ? input.labelPaddingForSite(site) : input.labelPadding ?? 6
-  const measuredWidth = input.labelWidthForSite ? input.labelWidthForSite(site, label) : label.length * textWidth
-  const { x: centerX, y: centerY } = resolvedCenter(input)
-
-  return {
-    site,
-    index,
-    label,
-    labelWidth: measuredWidth + labelPadding,
-    textHeight,
-    quarter,
-    side,
-    anchor: polarPoint(site.start, input.sequenceLength, centerX, centerY, input.radius, anchorOffset, input.topology),
-    elbow: polarPoint(site.start, input.sequenceLength, centerX, centerY, input.radius, elbowOffset, input.topology),
-    progress,
-  }
-}
-
-function candidateAt(item: LayoutItem, input: EnzymeCalloutLayoutInput, edgeX: number, edgeY: number): Candidate {
-  const { width: mapWidth } = layoutMapExtents(input)
-  const textHeight = item.textHeight
-  if (item.side === 'right') {
-    const clampedX = Math.min(mapWidth - item.labelWidth - VIEW_PADDING, Math.max(VIEW_PADDING, edgeX))
-    const box = {
-      left: clampedX,
-      right: clampedX + item.labelWidth,
-      top: edgeY - textHeight / 2,
-      bottom: edgeY + textHeight / 2,
-    }
-    return {
-      anchor: item.anchor,
-      elbow: item.elbow,
-      connectorEnd: { x: clampedX, y: edgeY },
-      x: clampedX,
-      y: edgeY + textHeight / 2 - 3,
-      textAnchor: 'start',
-      box,
-      segments: [
-        [item.anchor, item.elbow],
-        [item.elbow, { x: clampedX, y: edgeY }],
-      ],
-    }
-  }
-
-  const clampedX = Math.max(item.labelWidth + VIEW_PADDING, Math.min(mapWidth - VIEW_PADDING, edgeX))
-  const box = {
-    left: clampedX - item.labelWidth,
-    right: clampedX,
-    top: edgeY - textHeight / 2,
-    bottom: edgeY + textHeight / 2,
-  }
-  return {
-    anchor: item.anchor,
-    elbow: item.elbow,
-    connectorEnd: { x: clampedX, y: edgeY },
-    x: clampedX,
-    y: edgeY + textHeight / 2 - 3,
-    textAnchor: 'end',
-    box,
-    segments: [
-      [item.anchor, item.elbow],
-      [item.elbow, { x: clampedX, y: edgeY }],
-    ],
-  }
-}
-
-function candidateViolations(candidate: Candidate, placed: EnzymeCallout[], input: EnzymeCalloutLayoutInput, protectedRadius: number) {
-  const mapCenter = resolvedCenter(input)
-  const { width: mapWidth, height: mapHeight } = layoutMapExtents(input)
-  if (!pointInBounds(candidate.anchor, mapWidth, mapHeight) || !pointInBounds(candidate.elbow, mapWidth, mapHeight) || !pointInBounds(candidate.connectorEnd, mapWidth, mapHeight)) {
-    return true
-  }
-  if (!boxInBounds(candidate.box, mapWidth, mapHeight)) return true
-  if (!hasNonAcuteBend(candidate.anchor, candidate.elbow, candidate.connectorEnd)) return true
-  if (boxIntersectsFeatureRing(candidate.box, mapCenter, protectedRadius)) return true
-  if (segmentEntersFeatureRing(candidate.segments[1], mapCenter, protectedRadius)) return true
-
-  const paddedCandidate = paddedBox(candidate.box)
-  return placed.some((other) => {
-    if (boxesOverlap(paddedCandidate, paddedBox(other.box))) return true
-    if (other.segments.some((segment) => segmentIntersectsBox(segment[0], segment[1], paddedCandidate))) return true
-    if (candidate.segments.some((segment) => segmentIntersectsBox(segment[0], segment[1], paddedBox(other.box)))) return true
-    return candidate.segments.some((candidateSegment) =>
-      other.segments.some((otherSegment) => segmentsStrictlyCross(candidateSegment[0], candidateSegment[1], otherSegment[0], otherSegment[1])),
-    )
-  })
-}
-
-export function layoutEnzymeCallouts(input: EnzymeCalloutLayoutInput): EnzymeCallout[] {
-  return layoutEnzymeCalloutsWithResult(input, { allowFallbackCandidate: true }).callouts
-}
-
-export function layoutEnzymeCalloutsStrict(input: EnzymeCalloutLayoutInput): EnzymeCalloutLayoutResult {
-  return layoutEnzymeCalloutsWithResult(input, { allowFallbackCandidate: false })
-}
-
-function layoutEnzymeCalloutsWithResult(input: EnzymeCalloutLayoutInput, options: { allowFallbackCandidate: boolean }): EnzymeCalloutLayoutResult {
-  const { allowFallbackCandidate } = options
-  const mapCenter = resolvedCenter(input)
-  const { width: mapWidth, height: mapHeight } = layoutMapExtents(input)
-  const protectedRadius = input.radius + (input.rulerContactOffset ?? 3) + COLLISION_GAP
-  const minSecondSegment = MIN_LEADER_LENGTH - RADIAL_STUB_LENGTH
-  const minLabelOffset = (input.rulerContactOffset ?? 3) + RADIAL_STUB_LENGTH + minSecondSegment
-  const placed: EnzymeCallout[] = [...(input.initialPlaced ?? [])]
-  const layout: Array<EnzymeCallout | undefined> = []
-  let hasPlacementFailure = false
-  const items = input.sites.map((site, index) => itemForSite(site, index, input))
-
-  function clearEdgeX(side: Side, edgeY: number, labelWidth: number) {
-    const dy = edgeY - mapCenter.y
-    const clearHalfWidth = Math.sqrt(Math.max(0, protectedRadius * protectedRadius - dy * dy)) + COLLISION_GAP
-    if (side === 'right') return Math.min(mapWidth - labelWidth - VIEW_PADDING, mapCenter.x + clearHalfWidth)
-    return Math.max(labelWidth + VIEW_PADDING, mapCenter.x - clearHalfWidth)
-  }
-
-  function desiredYFor(item: LayoutItem) {
-    return polarPoint(item.site.start, input.sequenceLength, mapCenter.x, mapCenter.y, input.radius, minLabelOffset, input.topology).y
-  }
-
-  function rowGapBetween(a: LayoutItem, b: LayoutItem) {
-    return a.textHeight / 2 + b.textHeight / 2 + COLLISION_GAP * 2 + 1
-  }
-
-  ;(['upper-right', 'lower-right', 'upper-left', 'lower-left'] as const).forEach((quarter) => {
-    const group = items.filter((item) => item.quarter === quarter).sort((a, b) => a.progress - b.progress || a.site.start - b.site.start)
-    const movesUp = quarter === 'upper-right' || quarter === 'upper-left'
-    const direction = movesUp ? -1 : 1
-    const rows: Array<{ item: LayoutItem; edgeY: number }> = []
-    group.forEach((item, index) => {
-      const desiredY = desiredYFor(item)
-      if (index === 0) {
-        rows.push({ item, edgeY: desiredY })
-        return
-      }
-      const previous = rows[index - 1]
-      const rowGap = rowGapBetween(previous.item, item)
-      rows.push({ item, edgeY: movesUp ? Math.min(desiredY, previous.edgeY - rowGap) : Math.max(desiredY, previous.edgeY + rowGap) })
-    })
-
-    if (rows.length) {
-      const topOverflow = Math.max(0, VIEW_PADDING - Math.min(...rows.map((row) => row.edgeY - row.item.textHeight / 2)))
-      const bottomOverflow = Math.max(0, Math.max(...rows.map((row) => row.edgeY + row.item.textHeight / 2)) - (mapHeight - VIEW_PADDING))
-      const shift = topOverflow ? topOverflow : bottomOverflow ? -bottomOverflow : 0
-      rows.forEach((row) => {
-        row.edgeY += shift
-      })
-    }
-
-    rows.toReversed().forEach(({ item, edgeY }) => {
-      const candidates: Array<{ candidate: Candidate; score: number }> = []
-      const rowGap = item.textHeight + COLLISION_GAP * 2 + 1
-
-      for (let rowIndex = 0; rowIndex <= 14; rowIndex += 1) {
-        const candidateY = edgeY + direction * rowIndex * rowGap
-        const clearX = clearEdgeX(item.side, candidateY, item.labelWidth)
-        const minimumLengthX = item.side === 'right' ? item.elbow.x + minSecondSegment : item.elbow.x - minSecondSegment
-        const baseX = item.side === 'right' ? Math.max(clearX, minimumLengthX) : Math.min(clearX, minimumLengthX)
-        for (let horizontalIndex = 0; horizontalIndex <= 16; horizontalIndex += 1) {
-          const edgeX = item.side === 'right' ? baseX + horizontalIndex * 12 : baseX - horizontalIndex * 12
-          const candidate = candidateAt(item, input, edgeX, candidateY)
-          const connectorLength = Math.hypot(candidate.connectorEnd.x - candidate.elbow.x, candidate.connectorEnd.y - candidate.elbow.y)
-          const totalLength = RADIAL_STUB_LENGTH + connectorLength
-          const belowMinimumPenalty = Math.max(0, MIN_LEADER_LENGTH - totalLength) * 1000
-          candidates.push({
-            candidate,
-            score: belowMinimumPenalty + Math.abs(totalLength - MIN_LEADER_LENGTH) * 8 + rowIndex * 28 + horizontalIndex * 8,
-          })
-        }
-      }
-
-      const valid = candidates
-        .filter(({ candidate }) => !candidateViolations(candidate, placed, input, protectedRadius))
-        .sort((a, b) => a.score - b.score)[0]
-      const fallback = candidates
-        .filter(({ candidate }) => boxInBounds(candidate.box, mapWidth, mapHeight))
-        .sort((a, b) => a.score - b.score)[0] ?? candidates[0]
-      const selectedCandidate = valid?.candidate ?? (allowFallbackCandidate ? fallback?.candidate : undefined)
-      if (!selectedCandidate) {
-        hasPlacementFailure = true
-        return
-      }
-      const callout = {
-        ...selectedCandidate,
-        site: item.site,
-        index: item.index,
-        label: item.label,
-      }
-
-      placed.push(callout)
-      layout[item.index] = callout
-    })
-  })
-
-  return {
-    callouts: layout.filter((item): item is EnzymeCallout => Boolean(item)),
-    hasPlacementFailure,
-  }
-}
-
-export function layoutEnzymeCalloutsPacked(input: EnzymeCalloutLayoutInput): EnzymeCallout[] {
-  const items = input.sites.map((site, index) => itemForSite(site, index, input))
-  const layout: Array<EnzymeCallout | undefined> = []
-  const mapCenter = resolvedCenter(input)
-  const { width: mapWidth, height: mapHeight } = layoutMapExtents(input)
-  // Short radial leaders to an outer circular orbit. Dense sites spill to outer lanes
-  // instead of sliding far around the orbit (which created ~R-long connectors).
-  const basePad = Math.max(24, Math.min(56, Math.round(input.radius * 0.06)))
-  const laneStep = Math.max(16, Math.min(28, Math.round(basePad * 0.55)))
-  const maxLanes = 4
-  const maxAngleDrift = (12 * Math.PI) / 180
-
-  function clampBoxToViewport(box: Box): Box {
-    const width = box.right - box.left
-    const height = box.bottom - box.top
-    const left = Math.max(VIEW_PADDING, Math.min(mapWidth - VIEW_PADDING - width, box.left))
-    const top = Math.max(VIEW_PADDING, Math.min(mapHeight - VIEW_PADDING - height, box.top))
-    return { left, right: left + width, top, bottom: top + height }
-  }
-
-  ;(['upper-right', 'upper-left', 'lower-right', 'lower-left'] as const).forEach((quarter) => {
-    const group = items
-      .filter((item) => item.quarter === quarter)
-      .toSorted((a, b) => a.progress - b.progress || a.site.start - b.site.start)
-    if (!group.length) return
-
-    const isRight = quarter === 'upper-right' || quarter === 'lower-right'
-    const laneCursors = Array.from({ length: maxLanes }, () => [] as Array<{ angle: number; halfSpan: number }>)
-
-    group.forEach((item) => {
-      const idealAngle = circularMapAngle(item.site.start, input.sequenceLength, input.topology)
-      let chosenLane = 0
-      let placedAngle = idealAngle
-      for (let lane = 0; lane < maxLanes; lane += 1) {
-        const orbit = input.radius + basePad + lane * laneStep
-        const span = Math.max(0.01, (item.labelWidth / 2 + 3) / Math.max(1, orbit))
-        let angle = idealAngle
-        const occupied = laneCursors[lane]
-        // Resolve against already-placed labels on this lane (ordered by angle).
-        for (const other of occupied) {
-          const minDelta = other.halfSpan + span
-          if (Math.abs(angle - other.angle) < minDelta) {
-            angle = other.angle + (angle >= other.angle ? minDelta : -minDelta)
-          }
-        }
-        if (Math.abs(angle - idealAngle) <= maxAngleDrift || lane === maxLanes - 1) {
-          chosenLane = lane
-          placedAngle = angle
-          laneCursors[lane].push({ angle: placedAngle, halfSpan: span })
-          laneCursors[lane].sort((a, b) => a.angle - b.angle)
-          break
-        }
-      }
-
-      const orbit = input.radius + basePad + chosenLane * laneStep
-      const attach = {
-        x: mapCenter.x + Math.cos(idealAngle) * orbit,
-        y: mapCenter.y + Math.sin(idealAngle) * orbit,
-      }
-      // Keep the leader radial (to the site angle). Offset only the text box tangentially.
-      const tangent = { x: -Math.sin(idealAngle), y: Math.cos(idealAngle) }
-      const drift = placedAngle - idealAngle
-      const tangentPx = drift * orbit
-      const outward = Math.max(4, Math.min(14, basePad * 0.3 + chosenLane * 2))
-      const textCenter = {
-        x: attach.x + Math.cos(idealAngle) * outward + tangent.x * tangentPx,
-        y: attach.y + Math.sin(idealAngle) * outward + tangent.y * tangentPx,
-      }
-      let box: Box = isRight
-        ? {
-            left: textCenter.x,
-            right: textCenter.x + item.labelWidth,
-            top: textCenter.y - item.textHeight / 2,
-            bottom: textCenter.y + item.textHeight / 2,
-          }
-        : {
-            left: textCenter.x - item.labelWidth,
-            right: textCenter.x,
-            top: textCenter.y - item.textHeight / 2,
-            bottom: textCenter.y + item.textHeight / 2,
-          }
-      box = clampBoxToViewport(box)
-      // Leader ends at the radial attach point — short by construction (~basePad + lane).
-      const connectorEnd = attach
-      const connectorLen = Math.hypot(connectorEnd.x - item.elbow.x, connectorEnd.y - item.elbow.y)
-      input.debugLog?.({
-        kind: 'packed',
-        quarter,
-        siteBp: item.site.start,
-        label: item.label,
-        lane: chosenLane,
-        angleDriftDeg: (drift * 180) / Math.PI,
-        connectorLen,
-        orbit,
-        boxLeft: box.left,
-        boxTop: box.top,
-      })
-      layout[item.index] = {
-        site: item.site,
-        index: item.index,
-        anchor: item.anchor,
-        elbow: item.elbow,
-        connectorEnd,
-        x: isRight ? box.left : box.right,
-        y: (box.top + box.bottom) / 2 + item.textHeight / 2 - 3,
-        label: item.label,
-        textAnchor: isRight ? 'start' : 'end',
-        box,
-        segments: [
-          [item.anchor, item.elbow],
-          [item.elbow, connectorEnd],
-        ],
-      }
-    })
-  })
-
-  return layout.filter((item): item is EnzymeCallout => Boolean(item))
-}
-
 export function collectLayoutViolations(callouts: EnzymeCallout[], input: EnzymeCalloutLayoutInput) {
   const protectedRadius = input.radius + (input.rulerContactOffset ?? 3) + COLLISION_GAP
   const mapCenter = resolvedCenter(input)
   const { width: mapWidth, height: mapHeight } = layoutMapExtents(input)
   const errors: string[] = []
+  const verticalLabelGap = clampCircularVerticalLabelGapPx(input.circularVerticalLabelGapPx)
+  const minInteriorDegrees = input.leaderMinInteriorDegrees ?? 90
 
   callouts.forEach((callout, index) => {
     if (!pointInBounds(callout.anchor, mapWidth, mapHeight) || !pointInBounds(callout.elbow, mapWidth, mapHeight) || !pointInBounds(callout.connectorEnd, mapWidth, mapHeight)) {
       errors.push(`callout ${index} has an out-of-bounds leader point`)
     }
     if (!boxInBounds(callout.box, mapWidth, mapHeight)) errors.push(`callout ${index} is out of bounds`)
-    if (!hasNonAcuteBend(callout.anchor, callout.elbow, callout.connectorEnd)) errors.push(`callout ${index} has an acute bend`)
+    if (!hasNonAcuteBend(callout.anchor, callout.elbow, callout.connectorEnd, minInteriorDegrees)) errors.push(`callout ${index} has an acute bend`)
     if (boxIntersectsFeatureRing(callout.box, mapCenter, protectedRadius)) errors.push(`callout ${index} label intersects feature ring`)
     if (segmentEntersFeatureRing(callout.segments[1], mapCenter, protectedRadius)) errors.push(`callout ${index} connector intersects feature ring`)
 
     callouts.slice(index + 1).forEach((other, otherOffset) => {
       const otherIndex = index + 1 + otherOffset
-      if (boxesOverlap(paddedBox(callout.box), paddedBox(other.box))) errors.push(`callout ${index} label overlaps callout ${otherIndex}`)
+      if (calloutBoxesOverlapWithConfiguredClearance(callout.box, other.box, verticalLabelGap)) errors.push(`callout ${index} label overlaps callout ${otherIndex}`)
       callout.segments.forEach((segment, segmentIndex) => {
         if (segmentIntersectsBox(segment[0], segment[1], paddedBox(other.box))) errors.push(`callout ${index} segment ${segmentIndex} intersects callout ${otherIndex} label`)
       })
@@ -782,17 +364,19 @@ export function collectLayoutViolations(callouts: EnzymeCallout[], input: Enzyme
 export function hasNonBoundsLayoutViolations(callouts: EnzymeCallout[], input: EnzymeCalloutLayoutInput) {
   const protectedRadius = input.radius + (input.rulerContactOffset ?? 3) + COLLISION_GAP
   const center = resolvedCenter(input)
+  const verticalLabelGap = clampCircularVerticalLabelGapPx(input.circularVerticalLabelGapPx)
+  const minInteriorDegrees = input.leaderMinInteriorDegrees ?? 90
 
   for (let index = 0; index < callouts.length; index += 1) {
     const callout = callouts[index]
-    if (!hasNonAcuteBend(callout.anchor, callout.elbow, callout.connectorEnd)) return true
+    if (!hasNonAcuteBend(callout.anchor, callout.elbow, callout.connectorEnd, minInteriorDegrees)) return true
     if (boxIntersectsFeatureRing(callout.box, center, protectedRadius)) return true
     if (segmentEntersFeatureRing(callout.segments[1], center, protectedRadius)) return true
 
     const paddedCallout = paddedBox(callout.box)
     for (let otherIndex = index + 1; otherIndex < callouts.length; otherIndex += 1) {
       const other = callouts[otherIndex]
-      if (boxesOverlap(paddedCallout, paddedBox(other.box))) return true
+      if (calloutBoxesOverlapWithConfiguredClearance(callout.box, other.box, verticalLabelGap)) return true
       if (callout.segments.some((segment) => segmentIntersectsBox(segment[0], segment[1], paddedBox(other.box)))) return true
       if (other.segments.some((segment) => segmentIntersectsBox(segment[0], segment[1], paddedCallout))) return true
       if (callout.segments.some((segment) => other.segments.some((otherSegment) => segmentsStrictlyCross(segment[0], segment[1], otherSegment[0], otherSegment[1])))) {
@@ -802,6 +386,37 @@ export function hasNonBoundsLayoutViolations(callouts: EnzymeCallout[], input: E
   }
 
   return false
+}
+
+/** Validate the routed geometry using the position of the rendered ring. */
+export function validateCircularLayoutGeometry(
+  result: EnzymeCalloutLayoutResult,
+  input: EnzymeCalloutLayoutInput,
+  callouts: EnzymeCallout[] = result.callouts,
+) {
+  const centerX = result.ringCenter?.x ?? input.centerX ?? input.center
+  const centerY = result.ringCenter?.y ?? input.centerY ?? input.center
+  const validationInput = { ...input, centerX, centerY }
+  const nonBoundsGeometryViolation = hasNonBoundsLayoutViolations(callouts, validationInput)
+  const nonBoundsViolations = result.hasPlacementFailure || nonBoundsGeometryViolation
+  const allowBoundsOverflow = result.overflowMode === true
+  let boundsViolation = false
+  if (!allowBoundsOverflow) {
+    const { width, height } = layoutMapExtents(validationInput)
+    boundsViolation = callouts.some((callout) =>
+      !pointInBounds(callout.anchor, width, height) ||
+      !pointInBounds(callout.elbow, width, height) ||
+      !pointInBounds(callout.connectorEnd, width, height) ||
+      !boxInBounds(callout.box, width, height),
+    )
+  }
+  return {
+    validationInput,
+    nonBoundsGeometryViolation,
+    nonBoundsViolations,
+    boundsViolation,
+    hasViolations: nonBoundsViolations || boundsViolation,
+  }
 }
 
 export function segmentLength(segment: Segment) {

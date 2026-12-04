@@ -8310,7 +8310,10 @@ html.vg-hybrid-fit-content .preferences-dialog.is-dialog-draggable {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 180px;
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 8px 10px;
   border: 1px solid var(--app-button-border);
   border-radius: 6px;
@@ -8368,17 +8371,6 @@ html.vg-hybrid-fit-content .preferences-dialog.is-dialog-draggable {
 
 .elliptic-ring-gap-control input[type='range']:disabled {
   opacity: 0.45;
-}
-
-.elliptic-curve-shape-select {
-  width: 100%;
-  min-height: 24px;
-  margin: 0;
-  border: 1px solid var(--app-button-border);
-  border-radius: 4px;
-  background: var(--app-field);
-  color: inherit;
-  font: inherit;
 }
 
 .elliptic-ring-gap-divider {
@@ -8507,8 +8499,8 @@ html.vg-hybrid-fit-content .preferences-dialog.is-dialog-draggable {
 }
 
 .map-feature-shape {
-  stroke: var(--vg-scientific-outline-ink);
-  stroke-width: 1.6;
+  stroke: color-mix(in srgb, var(--vg-scientific-outline-ink) 75%, var(--vg-diagram-surface));
+  stroke-width: 1.2;
   stroke-linejoin: round;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
@@ -8844,13 +8836,14 @@ html.vg-hybrid-fit-content .preferences-dialog.is-dialog-draggable {
 
 .enzyme-callout polyline {
   fill: none;
-  stroke: var(--vg-scientific-leader-ink);
+  stroke: color-mix(in srgb, var(--vg-scientific-leader-ink) 75%, var(--vg-diagram-surface));
   stroke-width: 1;
+  vector-effect: non-scaling-stroke;
   pointer-events: stroke;
 }
 
 .enzyme-callout text {
-  fill: var(--vg-text);
+  fill: var(--vg-scientific-label-ink);
   font-size: 10px;
   font-weight: 400;
   font-style: normal;
@@ -8931,6 +8924,7 @@ html.vg-hybrid-fit-content .preferences-dialog.is-dialog-draggable {
   fill: none;
   stroke: #a020f0;
   stroke-width: 1;
+  vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 
@@ -13816,6 +13810,7 @@ button.hop-label:hover {
 .hop-label.op-clone {
   --hop-label-bg: #075fa8;
   background: var(--hop-label-bg);
+  color: var(--vg-text-inverse);
 }
 .hop-label.op-edit {
   --hop-label-bg: #b7791f;
@@ -14536,7 +14531,7 @@ button.hedge-parent-site.is-enzyme:hover {
   border-top: 0;
 }
 
-/* Sit the per-parent badge on the stem (opaque bg covers the line) */
+/* Connect each badge at its edges, without drawing a stem through its contents. */
 .hparents > .hbranch.has-contribution > .hedge-parent {
   position: relative;
   width: max-content;
@@ -14544,15 +14539,25 @@ button.hedge-parent-site.is-enzyme:hover {
   margin-bottom: 10px;
 }
 
-.hparents > .hbranch.has-contribution > .hedge-parent::before {
+.hparents > .hbranch.has-contribution > .hedge-parent::before,
+.hparents > .hbranch.has-contribution > .hedge-parent::after {
   content: '';
   position: absolute;
   left: 50%;
-  top: -19px;
-  bottom: -11px;
+  transform: translateX(-1px);
   width: 2px;
   background: var(--htree-line);
-  z-index: -1;
+  pointer-events: none;
+}
+
+.hparents > .hbranch.has-contribution > .hedge-parent::before {
+  bottom: 100%;
+  height: 19px;
+}
+
+.hparents > .hbranch.has-contribution > .hedge-parent::after {
+  top: 100%;
+  height: 11px;
 }
 
 .description-panel {
@@ -14568,6 +14573,38 @@ button.hedge-parent-site.is-enzyme:hover {
   border-left: 0;
   background: var(--vg-surface-panel);
 }
+
+.concept-router-controls {
+  display: grid;
+  gap: 8px;
+}
+
+.concept-router-dashboard {
+  padding: 8px;
+  border: 1px solid var(--vg-border);
+  border-radius: 4px;
+  color: var(--vg-text-primary);
+  font-size: 11px;
+}
+
+.concept-router-dashboard h3 {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  color: var(--vg-text-muted);
+}
+
+.concept-router-dashboard dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 52%);
+  gap: 5px 10px;
+  margin: 0;
+}
+
+.concept-router-dashboard dt { color: var(--vg-text-muted); }
+.concept-router-dashboard dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.concept-router-status { margin: 0; line-height: 1.5; }
+.concept-router-dashboard [role="group"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.concept-router-dashboard [role="group"] button { font-size: 11px; }
 
 .description-panel-splitter {
   cursor: col-resize;
@@ -28684,22 +28721,6 @@ html.vg-hybrid-window .primer-editor-titlebar {
   color: var(--text);
 }
 
-:root[data-color-scheme] .circular-visual-controls .elliptic-curve-shape-select {
-  border-color: var(--app-button-border);
-  background: var(--app-field);
-  color: var(--text);
-  color-scheme: inherit;
-}
-
-:root[data-color-scheme] .circular-visual-controls .elliptic-curve-shape-select:hover {
-  border-color: var(--app-focus);
-}
-
-:root[data-color-scheme] .circular-visual-controls .elliptic-curve-shape-select option {
-  background: var(--app-field);
-  color: var(--text);
-}
-
 :root[data-color-scheme] .circular-visual-controls .elliptic-ring-gap-divider {
   background: var(--app-divider);
 }
@@ -28834,6 +28855,10 @@ html.vg-hybrid-window .primer-editor-titlebar {
   fill: var(--vg-scientific-label-ink);
 }
 
+:root[data-color-scheme='dark'] .enzyme-callout polyline {
+  stroke: color-mix(in srgb, var(--vg-scientific-leader-ink) 75%, var(--vg-diagram-surface));
+}
+
 :root[data-color-scheme='dark'] .map-feature-shape,
 :root[data-color-scheme='dark'] .map-feature-outline,
 :root[data-color-scheme='dark'] .map-feature-cap-outline,
@@ -28856,6 +28881,10 @@ html.vg-hybrid-window .primer-editor-titlebar {
 :root[data-color-scheme='dark'] .feature-nocolor-cap,
 :root[data-color-scheme='dark'] .feature-nocolor-stripe-arc {
   fill: none;
+}
+
+:root[data-color-scheme='dark'] .map-feature-shape {
+  stroke: color-mix(in srgb, var(--vg-scientific-outline-ink) 75%, var(--vg-diagram-surface));
 }
 
 :root[data-color-scheme='dark'] .strand-label,

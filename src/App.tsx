@@ -458,22 +458,6 @@ function App() {
     currentRecordId: record.id,
     openDatabaseWindow: (payload) => openOrFocusHybridWindow('database', payload),
   })
-  const agaroseGelHybridPort = useMemo(
-    () => ({
-      tryOpenAgaroseGelHybridWindow: (snapshot: AgaroseGelDialogSnapshot) =>
-        openOrFocusHybridWindow('agarose-gel', snapshot),
-    }),
-    [],
-  )
-  const {
-    agaroseGelOpen,
-    agaroseGelSnapshot,
-    openAgaroseGelWindow,
-    closeAgaroseGel,
-  } = useAgaroseGelDialogController(
-    { record, tabId, traceFiles, selectedLibraryMemberIds },
-    agaroseGelHybridPort,
-  )
   const { workspaceDiskPath, documentOrigin, setDocumentOrigin, setWorkspaceDiskPathWithOrigin } = useWorkspaceDocumentOriginState(appDocumentBoot.workspaceDiskPath, appDocumentBoot.documentOrigin)
   const workspaceTitleName = resolveWorkspaceTitleName({
     constructName: record.name,
@@ -535,6 +519,22 @@ function App() {
       openedFromHandoff: appDocumentBoot.openedFromHandoff,
       sequenceLength: appDocumentBoot.record.sequence.length,
     }),
+  )
+  const agaroseGelHybridPort = useMemo(
+    () => ({
+      tryOpenAgaroseGelHybridWindow: (snapshot: AgaroseGelDialogSnapshot) =>
+        openOrFocusHybridWindow('agarose-gel', { ...snapshot, primerHybridization: displaySettings.primers.hybridization }),
+    }),
+    [displaySettings.primers.hybridization],
+  )
+  const {
+    agaroseGelOpen,
+    agaroseGelSnapshot,
+    openAgaroseGelWindow,
+    closeAgaroseGel,
+  } = useAgaroseGelDialogController(
+    { record, tabId, traceFiles, selectedLibraryMemberIds },
+    agaroseGelHybridPort,
   )
   const {
     updateDisplaySection,

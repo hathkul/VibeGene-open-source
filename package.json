@@ -48,6 +48,8 @@
     "fetch:roche": "tsx scripts/fetch-roche-buffer-chart.ts",
     "fetch:jena": "tsx scripts/fetch-jena-buffer-chart.ts",
     "fetch:eurx": "tsx scripts/fetch-eurx-buffer-chart.ts",
+    "router:app-bench": "vitest run --config scripts/circular-router-rig/vitest.app-bench.config.ts",
+    "router:app-bench:compare": "node --import tsx scripts/circular-router-rig/app-bench-compare.ts",
     "measure:map-layout": "tsx scripts/measure-map-layout.ts",
     "measure:startup": "tsx scripts/measure-startup.ts",
     "benchmark:enzymes": "tsx scripts/benchmark-enzyme-scanner.ts",

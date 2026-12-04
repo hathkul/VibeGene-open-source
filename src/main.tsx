@@ -3,9 +3,7 @@ import { alignTracesWithWorkers } from './workerAdapters/traceAlignment'
 import { DnaComparisonContext, ProteinComparisonContext, RestrictionScanContext } from './presentation/hooks/workerStreamContexts'
 import { startDnaComparison, startProteinComparison, startRestrictionScan } from './workerAdapters/workerStreams'
 import { CommonFeatureDetectionContext } from './presentation/hooks/commonFeatureDetectionContext'
-import { LabelRouterContext } from './presentation/map/labelRouterContext'
 import { detectCommonFeaturesWithWorker } from './workerAdapters/commonFeatureDetection'
-import { createLabelRouterClient } from './workerAdapters/labelRouterClient'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
@@ -90,20 +88,18 @@ async function mountApp() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <CommonFeatureDetectionContext.Provider value={detectCommonFeaturesWithWorker}>
-        <LabelRouterContext.Provider value={createLabelRouterClient}>
-          <DnaComparisonContext.Provider value={startDnaComparison}>
-            <ProteinComparisonContext.Provider value={startProteinComparison}>
-              <RestrictionScanContext.Provider value={startRestrictionScan}>
-                <TraceAlignmentContext.Provider value={alignTracesWithWorkers}>
-                  <DialogDragManager />
-                  {hybridKind === 'startup' && isTauriRuntime() && <DesktopUpdaterHost />}
-                  {shouldShowColorSchemeSwitch(hybridKind) && <ColorSchemeSwitch />}
-                  {hybridKind ? <HybridWindowHost kind={hybridKind} /> : <App />}
-                </TraceAlignmentContext.Provider>
-              </RestrictionScanContext.Provider>
-            </ProteinComparisonContext.Provider>
-          </DnaComparisonContext.Provider>
-        </LabelRouterContext.Provider>
+        <DnaComparisonContext.Provider value={startDnaComparison}>
+          <ProteinComparisonContext.Provider value={startProteinComparison}>
+            <RestrictionScanContext.Provider value={startRestrictionScan}>
+              <TraceAlignmentContext.Provider value={alignTracesWithWorkers}>
+                <DialogDragManager />
+                {hybridKind === 'startup' && isTauriRuntime() && <DesktopUpdaterHost />}
+                {shouldShowColorSchemeSwitch(hybridKind) && <ColorSchemeSwitch />}
+                {hybridKind ? <HybridWindowHost kind={hybridKind} /> : <App />}
+              </TraceAlignmentContext.Provider>
+            </RestrictionScanContext.Provider>
+          </ProteinComparisonContext.Provider>
+        </DnaComparisonContext.Provider>
       </CommonFeatureDetectionContext.Provider>
     </StrictMode>,
   )

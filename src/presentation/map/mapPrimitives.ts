@@ -15,6 +15,7 @@ export type SelectionRange = { start: number; end: number }
 export type RestrictionSiteList = RestrictionSite[]
 
 let sharedMeasureCanvas: HTMLCanvasElement | null = null
+const textInkMetricCache = new Map<string, { ascent: number; descent: number }>()
 
 /** Transparent hit band along the circular/linear ruler for drag-to-select. */
 export function circularMapRulerSelectBandPath(
@@ -228,6 +229,33 @@ export function measureTextWidthPx(text: string, font: string, fallbackPerChar =
   if (!context) return Math.max(1, text.length * fallbackPerChar)
   context.font = font
   return Math.max(1, context.measureText(text).width)
+}
+
+/** Cached visible glyph bounds for geometry that needs to follow rendered ink. */
+export function measureTextInkBoundsPx(text: string, font: string): { ascent: number; descent: number } {
+  const key = `${font}\u0000${text}`
+  const cached = textInkMetricCache.get(key)
+  if (cached) return cached
+  const fontSize = Number(font.match(/(?:^|\s)(\d+(?:\.\d+)?)px(?:\s|$)/)?.[1] ?? 12)
+  const fallback = { ascent: fontSize * 0.78, descent: fontSize * 0.2 }
+  let metrics = fallback
+  if (typeof document !== 'undefined') {
+    if (!sharedMeasureCanvas) sharedMeasureCanvas = document.createElement('canvas')
+    const context = sharedMeasureCanvas.getContext('2d')
+    if (context) {
+      context.font = font
+      const measured = context.measureText(text)
+      if (Number.isFinite(measured.actualBoundingBoxAscent) && Number.isFinite(measured.actualBoundingBoxDescent)) {
+        metrics = {
+          ascent: Math.max(0, measured.actualBoundingBoxAscent),
+          descent: Math.max(0, measured.actualBoundingBoxDescent),
+        }
+      }
+    }
+  }
+  textInkMetricCache.set(key, metrics)
+  if (textInkMetricCache.size > 4096) textInkMetricCache.delete(textInkMetricCache.keys().next().value!)
+  return metrics
 }
 
 /** Map-selection accent for primers — navy, distinct from primer palette blues/purples. */

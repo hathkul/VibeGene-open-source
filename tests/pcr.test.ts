@@ -7,6 +7,8 @@ import {
   designPcrPrimerPair,
   listPcrAmplicons,
 } from '../src/domain/pcr'
+import { defaultPrimerHybridizationParams } from '../src/domain/primerHybridization'
+import { calculateAnnealTemperature } from '../src/domain/primerThermodynamics'
 import { reverseComplement } from '../src/domain/sequence'
 import type { SequenceRecord } from '../src/domain/types'
 import { resolveDisplayableLayoutsForPrimer } from '../src/domain/primerSequenceLayout'
@@ -347,6 +349,36 @@ describe('PCR product creation', () => {
       { name: 'Mut rev', sequence: reverseSeq, phosphorylated: false },
     )
     expect(bareAmplicons.length).toBeGreaterThan(0)
+  })
+
+  it('finds an amplicon for a sub-40°C pair when hybridization min Tm allows that anneal', () => {
+    const forward = 'AAAAAAAAAT'
+    const reverse = 'ATTTTTTTTA'
+    const middle = 'CCCCCCCCCC'
+    const sequence = `GGGG${forward}${middle}${reverseComplement(reverse)}GGGG`
+    const record = template(sequence)
+    record.topology = 'linear'
+    record.primers = []
+    const forwardPrimer = { name: 'Low Tm F', sequence: forward, phosphorylated: false }
+    const reversePrimer = { name: 'Low Tm R', sequence: reverse, phosphorylated: false }
+    const forwardTm = calculateAnnealTemperature(forward).tmC
+    const reverseTm = calculateAnnealTemperature(reverse).tmC
+    expect(forwardTm).not.toBeNull()
+    expect(reverseTm).not.toBeNull()
+    expect(forwardTm!).toBeLessThan(defaultPrimerHybridizationParams.minMeltingTemperature)
+    expect(reverseTm!).toBeLessThan(defaultPrimerHybridizationParams.minMeltingTemperature)
+
+    expect(listPcrAmplicons(record, forwardPrimer, reversePrimer)).toEqual([])
+    const allowed = listPcrAmplicons(record, forwardPrimer, reversePrimer, {
+      ...defaultPrimerHybridizationParams,
+      minMeltingTemperature: 0,
+    })
+    expect(allowed).toHaveLength(1)
+    expect(allowed[0]).toMatchObject({
+      regionStart: 4,
+      regionEnd: 4 + forward.length + middle.length + reverse.length,
+      productSize: forward.length + middle.length + reverse.length,
+    })
   })
 
   it('returns no amplicons when either primer sequence is empty', () => {

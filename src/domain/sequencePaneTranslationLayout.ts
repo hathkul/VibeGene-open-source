@@ -1,4 +1,5 @@
 import { assignIntervalLanes } from './intervalLanes'
+import { estimateFeatureLabelWidthPx, minFeatureLabelRunWidthPx } from './sequenceFeatureLabels'
 
 /**
  * Lane that should host each feature's translation block on a sequence row.
@@ -52,12 +53,51 @@ export type SkylineBandItem = {
   ranges: GenomicRange[]
   height: number
   priority?: number
+  /** Higher phases pack later within the same layer. */
+  packingPhase?: number
   /**
    * Placement precedence. Items in a lower layer are placed first, so a later
    * layer can never claim a strip that an overlapping earlier-layer item
    * occupies. Feature bodies use layer 0, primer bodies layer 1.
    */
   layer?: number
+}
+
+/** Reserve room for labels that cannot fit inside their feature bodies. */
+export function reserveSequenceFeatureLabelBands(
+  bands: SkylineBandItem[],
+  features: Array<{ bandId: string; featureId: string; start: number; end: number; label: string; deferBand?: boolean }>,
+  rowStart: number,
+  rowEnd: number,
+  baseStepPx: number,
+  extraHeightPx: number,
+): SkylineBandItem[] {
+  const groups = new Map<string, typeof features>()
+  for (const feature of features) {
+    const key = `${feature.bandId}\0${feature.featureId}`
+    const group = groups.get(key) ?? []
+    group.push(feature)
+    groups.set(key, group)
+  }
+  const reservations = new Map<string, { ranges: GenomicRange[]; count: number; deferBand: boolean }>()
+  for (const group of groups.values()) {
+    const visible = group.map((feature) => ({ ...feature, start: Math.max(rowStart, feature.start), end: Math.min(rowEnd, feature.end) }))
+      .filter((feature) => feature.end > feature.start)
+    if (!visible.length) continue
+    const widest = visible.reduce((best, item) => item.end - item.start > best.end - best.start ? item : best)
+    if ((widest.end - widest.start) * baseStepPx >= minFeatureLabelRunWidthPx(widest.label)) continue
+    const widthBases = (estimateFeatureLabelWidthPx(widest.label) + 4) / baseStepPx
+    const reservation = reservations.get(widest.bandId) ?? { ranges: [], count: 0, deferBand: false }
+    // Below labels can be slid to either side while remaining attached to the body.
+    reservation.ranges.push({ start: widest.start - widthBases, end: widest.end + widthBases })
+    reservation.count += 1
+    reservation.deferBand ||= widest.deferBand ?? false
+    reservations.set(widest.bandId, reservation)
+  }
+  return bands.map((band) => {
+    const reservation = reservations.get(band.id)
+    return reservation ? { ...band, ranges: [...band.ranges, ...reservation.ranges], height: band.height + extraHeightPx * reservation.count, packingPhase: reservation.deferBand ? Math.max(1, band.packingPhase ?? 0) : band.packingPhase } : band
+  })
 }
 
 export type ReversePrimerBodyBand = {
@@ -275,6 +315,7 @@ export function packSkylineBands(items: SkylineBandItem[]): Map<string, number> 
     .toSorted(
       (a, b) =>
         (a.layer ?? 0) - (b.layer ?? 0) ||
+        (a.packingPhase ?? 0) - (b.packingPhase ?? 0) ||
         a.ranges[0]!.start - b.ranges[0]!.start ||
         (a.priority ?? 0) - (b.priority ?? 0) ||
         b.ranges.reduce((sum, range) => sum + (range.end - range.start), 0) -

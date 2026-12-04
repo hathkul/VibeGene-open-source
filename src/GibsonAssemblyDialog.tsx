@@ -1130,8 +1130,8 @@ export function GibsonAssemblyDialog({
   const activeLibrarySources = activeMassSources.filter((choice) => Boolean(choice.librarySource))
 
   const resolvedVector = useMemo(
-    () => resolveGibsonPart({ ...vector, role: assemblyMode === 'cloning' ? 'vector' : 'fragment' }, 0, 0, 0),
-    [assemblyMode, vector],
+    () => resolveGibsonPart({ ...vector, role: assemblyMode === 'cloning' ? 'vector' : 'fragment' }, 0, 0, 0, primerHybridization),
+    [assemblyMode, vector, primerHybridization],
   )
   const resolvedFragments = useMemo(
     () =>
@@ -1143,9 +1143,10 @@ export function GibsonAssemblyDialog({
           assemblyMode === 'linear' ? index + 1 : index,
           // Color: never collide with the first schema slot (vector / Fragment 1).
           index + 1,
+          primerHybridization,
         ),
       ),
-    [assemblyMode, fragments],
+    [assemblyMode, fragments, primerHybridization],
   )
   const orderedResolved = useMemo(() => {
     const orderedFrags = fragmentOrder
@@ -1186,9 +1187,10 @@ export function GibsonAssemblyDialog({
         0,
         0,
         0,
+        primerHybridization,
       )
       let candidateResolvedFragments = candidateFragments.map((config, index) =>
-        resolveGibsonPart(config, index, assemblyMode === 'linear' ? index + 1 : index, index + 1),
+        resolveGibsonPart(config, index, assemblyMode === 'linear' ? index + 1 : index, index + 1, primerHybridization),
       )
 
       if (massPrimerOptions) {
@@ -1224,9 +1226,10 @@ export function GibsonAssemblyDialog({
           0,
           0,
           0,
+          primerHybridization,
         )
         candidateResolvedFragments = candidateFragments.map((config, index) =>
-          resolveGibsonPart(config, index, assemblyMode === 'linear' ? index + 1 : index, index + 1),
+          resolveGibsonPart(config, index, assemblyMode === 'linear' ? index + 1 : index, index + 1, primerHybridization),
         )
       }
 
@@ -1266,6 +1269,7 @@ export function GibsonAssemblyDialog({
     massMode,
     massPrimerOptions,
     massSourcesBySlot,
+    primerHybridization,
     selectedMethod,
     vector,
   ])

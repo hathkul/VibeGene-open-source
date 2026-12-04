@@ -42,8 +42,7 @@ const defaults = {
     featureBodyFrame: false,
   },
   labelRouting: {
-    ellipticRingGap: 0,
-    ellipticBalanceRing: true,
+    concept: { minGap: 30 },
   },
   enzymes: { visible: true },
 }

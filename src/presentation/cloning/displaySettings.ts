@@ -35,6 +35,13 @@ export function mergeDisplaySettingsFromProject(partial: unknown, topology: Sequ
     palette?: Partial<ProteinResidueColorPalette>
   }) | undefined
   const savedProteinColorMode = normalizeProteinColorMode(savedProteinColors?.mode)
+  const savedLabelRouting = saved.labelRouting
+  const labelRouting = {
+    concept: savedLabelRouting?.concept,
+    maxEnzymeSiteLabels: savedLabelRouting?.maxEnzymeSiteLabels ?? base.labelRouting.maxEnzymeSiteLabels,
+    maxPrimerSiteLabels: savedLabelRouting?.maxPrimerSiteLabels ?? base.labelRouting.maxPrimerSiteLabels,
+    showAllPrimers: savedLabelRouting?.showAllPrimers ?? base.labelRouting.showAllPrimers,
+  }
   return {
     ...base,
     ...saved,
@@ -71,7 +78,7 @@ export function mergeDisplaySettingsFromProject(partial: unknown, topology: Sequ
     alignments: { ...base.alignments, ...saved.alignments },
     mapView: { ...base.mapView, ...saved.mapView },
     sequenceView: { ...base.sequenceView, ...saved.sequenceView },
-    labelRouting: { ...base.labelRouting, ...saved.labelRouting },
+    labelRouting,
     circularVisual: { ...base.circularVisual, ...saved.circularVisual },
     proteinMapVisual: { ...base.proteinMapVisual, ...saved.proteinMapVisual },
     proteinSequenceVisual: { ...base.proteinSequenceVisual, ...saved.proteinSequenceVisual },

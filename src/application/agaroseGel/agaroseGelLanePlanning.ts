@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from '../../domain/primerHybridization'
 import {
   formatGelMatrixLabel,
   formatGelPercent,
@@ -103,9 +104,9 @@ export function sampleGelLaneLabel(lane: GelSampleLane): string {
   return `${lane.record.name} · ${enzymesUseLabel(enzymesUsed)}`
 }
 
-export function listGelLaneFragments(lane: GelSampleLane): DigestedFragment[] {
+export function listGelLaneFragments(lane: GelSampleLane, hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams): DigestedFragment[] {
   if (!lane.record) return []
-  if (lane.digestMode === 'pcr') return listPcrLaneFragments(lane.record, lane.primerIds)
+  if (lane.digestMode === 'pcr') return listPcrLaneFragments(lane.record, lane.primerIds, hybridization)
   const enzymeNames = lane.enzymeNames.filter(Boolean)
   if (enzymeNames.length === 0) {
     return listDigestFragmentsFromCuts(lane.record.sequence.length, [], lane.record.topology)
@@ -122,11 +123,11 @@ export function listGelLaneFragments(lane: GelSampleLane): DigestedFragment[] {
   )
 }
 
-export function computeGelSampleBands(lane: GelSampleLane): number[] {
-  return listGelLaneFragments(lane).map((fragment) => fragment.length)
+export function computeGelSampleBands(lane: GelSampleLane, hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams): number[] {
+  return listGelLaneFragments(lane, hybridization).map((fragment) => fragment.length)
 }
 
-function listPcrLaneFragments(record: SequenceRecord, primerIds: string[]): DigestedFragment[] {
+function listPcrLaneFragments(record: SequenceRecord, primerIds: string[], hybridization: PrimerHybridizationParams): DigestedFragment[] {
   const primers = primerIds
     .map((id) => record.primers.find((primer) => primer.id === id))
     .filter((primer): primer is Primer => Boolean(primer))
@@ -138,11 +139,13 @@ function listPcrLaneFragments(record: SequenceRecord, primerIds: string[]): Dige
       record,
       { name: first.name, sequence: first.sequence, phosphorylated: false },
       { name: second.name, sequence: second.sequence, phosphorylated: false },
+      hybridization,
     ),
     ...listPcrAmplicons(
       record,
       { name: second.name, sequence: second.sequence, phosphorylated: false },
       { name: first.name, sequence: first.sequence, phosphorylated: false },
+      hybridization,
     ),
   ]
   const seen = new Set<string>()
@@ -180,11 +183,11 @@ function annealedLayoutBounds(layout: PrimerBindingLayout): { start: number; end
   }
 }
 
-function listGelPrimerSites(record: SequenceRecord): GelPrimerSite[] {
+function listGelPrimerSites(record: SequenceRecord, hybridization: PrimerHybridizationParams): GelPrimerSite[] {
   const template = normalizeDna(record.sequence)
   const sites: GelPrimerSite[] = []
   for (const primer of record.primers) {
-    for (const layout of resolveDisplayableLayoutsForPrimer(template, primer)) {
+    for (const layout of resolveDisplayableLayoutsForPrimer(template, primer, hybridization)) {
       const bounds = annealedLayoutBounds(layout)
       sites.push({ primer, strand: layout.strand, start: bounds.start, end: bounds.end })
     }
@@ -215,8 +218,8 @@ export function listFirstPcrPrimerOptions(record: SequenceRecord): Primer[] {
 }
 
 /** Opposed-direction PCR partners, constrained by linear/circular topology. */
-export function listSecondPcrPrimerOptions(record: SequenceRecord, firstPrimerId: string): Primer[] {
-  const sites = listGelPrimerSites(record)
+export function listSecondPcrPrimerOptions(record: SequenceRecord, firstPrimerId: string, hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams): Primer[] {
+  const sites = listGelPrimerSites(record, hybridization)
   const firstSites = sites.filter((site) => site.primer.id === firstPrimerId)
   const role = primaryStrandForPrimer(firstSites)
   if (!role) return []
@@ -262,6 +265,7 @@ export function buildGelFragmentListText(
   gelPercent: number,
   gelMatrix: DnaGelMatrix,
   resolveLadder: (ladderId: string) => MwLadder,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
 ): string {
   const lines: string[] = [`${formatGelPercent(gelPercent, gelMatrix)}% ${formatGelMatrixLabel(gelMatrix)}`, '']
   lanes.forEach((lane, index) => {
@@ -271,7 +275,7 @@ export function buildGelFragmentListText(
       return
     }
     const label = lane.record ? sampleGelLaneLabel(lane) : '(empty)'
-    const bands = computeGelSampleBands(lane)
+    const bands = computeGelSampleBands(lane, hybridization)
     lines.push(`${index}\t${label}\t${bands.join(', ') || '—'}`)
   })
   return lines.join('\n')
@@ -280,6 +284,7 @@ export function buildGelFragmentListText(
 export function buildGelBandPrintHtml(
   lanes: GelLane[],
   resolveLadder: (ladderId: string) => MwLadder,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
 ): string {
   return lanes.map((lane, index) => {
     if (lane.kind === 'mw') {
@@ -306,7 +311,7 @@ export function buildGelBandPrintHtml(
     const meta = lane.digestMode === 'pcr'
       ? primersUsed.length ? `PCR ${primersUsed.join(' + ')}` : 'amplify by PCR'
       : enzymesUsed.length ? `cut with ${enzymesUseLabel(enzymesUsed)}` : ''
-    const items = listGelLaneFragments(lane)
+    const items = listGelLaneFragments(lane, hybridization)
       .map((fragment) => `<li>${fragment.length.toLocaleString()} bp</li>`)
       .join('')
     return `<div class="lane-block">

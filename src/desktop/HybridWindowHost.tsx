@@ -268,6 +268,7 @@ function readAgaroseGelPayload(): AgaroseGelPayload {
     : undefined
   return {
     currentRecord: record,
+    primerHybridization: payload?.primerHybridization,
     currentTabId: typeof payload?.currentTabId === 'string' ? payload.currentTabId : 'main',
     openedAt: typeof payload?.openedAt === 'number' ? payload.openedAt : Date.now(),
     initialSamples,
@@ -311,13 +312,14 @@ function AgaroseGelHost() {
       key={payload.openedAt ?? 'gel'}
       currentRecord={currentRecord}
       currentTabId={payload.currentTabId ?? 'standalone'}
+      primerHybridization={payload.primerHybridization}
       initialSamples={payload.initialSamples}
       libraryMemberSources={payload.libraryMemberSources}
       currentSourceLabel={payload.currentSourceLabel}
       onClose={() => {
         void finishClose('agarose-gel')
       }}
-      renderWorkspace={(args) => <CloningRecordWorkspace {...args} />}
+      renderWorkspace={(args) => <CloningRecordWorkspace {...args} primerHybridization={args.primerHybridization ?? payload.primerHybridization} />}
       onLoadError={(error) => {
         console.error('Could not load the agarose gel dialog.', error)
         setGelLoadError('Could not load the agarose gel window content.')

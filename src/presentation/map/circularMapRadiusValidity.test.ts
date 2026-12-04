@@ -3,8 +3,9 @@ import type { EnzymeCallout, EnzymeCalloutLayoutInput } from '../../domain/mapLa
 import type { RestrictionSite } from '../../domain/types'
 import { createCircularMapLayoutHelpers, type CircularMapLayoutHelperScope } from './circularMapLayoutHelpers'
 
-vi.mock('../../domain/circularLaneRouter', () => ({
-  layoutCircularLaneCalloutsStrict: (input: EnzymeCalloutLayoutInput) => ({
+vi.mock('../../domain/circularConceptRouter', async (importOriginal) => ({
+  ...await importOriginal(),
+  layoutCircularConceptCalloutsStrict: (input: EnzymeCalloutLayoutInput) => ({
     callouts: input.sites.map((site, index) => {
       const overflow = site.enzyme.name === 'overflow'
       const anchor = { x: 140, y: 100 }
@@ -20,37 +21,27 @@ vi.mock('../../domain/circularLaneRouter', () => ({
     hasPlacementFailure: input.sites.some((site) => site.enzyme.name === 'placement-failure'),
     overflowMode: true,
     ringCenter: { x: 100, y: 100 },
-    routingQuality: {
-      fitsViewport: true,
-      viewportOverflowPx: 0,
-      canvasGrowthHorizontalPx: 3,
-      canvasGrowthVerticalPx: 5,
-      minBendAngle: 180,
-      meanBendAngle: 180,
-      belowTargetBendCount: 0,
-      belowTargetBendSeverity: 0,
-      maxLeaderLength: 305,
-      meanLeaderLength: 305,
-    },
   }),
-  summarizeCircularLayout: vi.fn(),
 }))
 
 function helpers(
   names: string[],
   renderedCalloutAnchor?: CircularMapLayoutHelperScope['renderedCalloutAnchor'],
   includeViolationDetails = false,
+
 ) {
+  const mapSize = 400
   const sites = names.map((name, index) => ({
-    enzyme: { name }, start: index, end: index, cutTop: index, cutBottom: index,
+    enzyme: { name }, start: index, end: index,
+    cutTop: index, cutBottom: index,
     match: '__enzyme_callout__',
   }) as RestrictionSite)
   return createCircularMapLayoutHelpers({
     record: { sequence: 'A'.repeat(1000), topology: 'circular' },
-    centerX: 200, centerY: 200,
-    responsiveMapPolicy: {}, displaySettings: { labelRouting: {} },
+    centerX: mapSize / 2, centerY: mapSize / 2,
+    responsiveMapPolicy: {}, displaySettings: { features: { labelsVisible: true } },
     enzymeCalloutSites: sites, primerCalloutSites: [], prioritizedOuterFeatureBudget: 0,
-    circularRouterAlgorithm: 'lane', layoutMapSize: 400, layoutMapWidth: 400, layoutMapHeight: 400,
+    layoutMapSize: mapSize, layoutMapWidth: mapSize, layoutMapHeight: mapSize,
     outsideLabelFontSizePx: 12, circularCalloutPadding: () => 0, circularCalloutTextWidth: () => 40,
     renderedCalloutAnchor,
     includeViolationDetails,
@@ -76,23 +67,16 @@ describe('radius candidate validity', () => {
 
   it('reports bounds details without classifying them as non-bounds geometry violations', () => {
     const routed = helpers(['overflow'], undefined, true).routableCombinedCallouts([], 40)
-    const nonBoundsOnly = helpers(['overflow'], undefined, true).routableCombinedCallouts([], 40, {
-      nonBoundsOnly: true,
-    })
 
     expect(routed.violations).toContain('callout 0 has an out-of-bounds leader point')
     expect(routed.violations).toContain('callout 0 is out of bounds')
     expect(routed.placementFailure).toBe(false)
     expect(routed.nonBoundsGeometryViolation).toBe(false)
     expect(routed.strictInvalid).toBe(false)
-    expect(nonBoundsOnly.violations).toEqual([])
-    expect(nonBoundsOnly.nonBoundsGeometryViolation).toBe(false)
   })
 
-  it('keeps router placement failure explicit and separate from geometric violations', () => {
-    const routed = helpers(['placement-failure'], undefined, true).routableCombinedCallouts([], 40, {
-      nonBoundsOnly: true,
-    })
+  it('marks a reported placement failure invalid', () => {
+    const routed = helpers(['placement-failure'], undefined, true).routableCombinedCallouts([], 40)
 
     expect(routed.placementFailure).toBe(true)
     expect(routed.nonBoundsGeometryViolation).toBe(false)
@@ -119,18 +103,4 @@ describe('radius candidate validity', () => {
     expect(routed.callouts[0].segments[0]).toEqual([{ x: 140, y: 100 }, { x: 145, y: 100 }])
   })
 
-  it('recomputes bend quality from a changed rendered anchor and preserves extent metrics', () => {
-    const routed = helpers(['one'], () => ({ x: 140, y: 105 }))
-      .routableCombinedCallouts([], 40)
-
-    expect(routed.strictInvalid).toBe(false)
-    expect(routed.routingQuality?.minBendAngle).toBeCloseTo(135)
-    expect(routed.routingQuality?.meanBendAngle).toBeCloseTo(135)
-    expect(routed.routingQuality?.belowTargetBendCount).toBe(0)
-    expect(routed.routingQuality?.belowTargetBendSeverity).toBe(0)
-    expect(routed.routingQuality?.canvasGrowthHorizontalPx).toBe(3)
-    expect(routed.routingQuality?.canvasGrowthVerticalPx).toBe(5)
-    expect(routed.routingQuality?.maxLeaderLength).toBe(305)
-    expect(routed.routingQuality?.meanLeaderLength).toBe(305)
-  })
 })

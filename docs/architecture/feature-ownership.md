@@ -31,9 +31,9 @@ Use this map to find the established boundary before adding a feature or fixing 
 ## Map and sequence rendering
 
 - `src/presentation/map/` owns map rendering, zoom, history previews, image export, and map interaction primitives.
-- `PlasmidMap.tsx` is a deliberate render-engine exception containing tightly coupled SVG, label routing, worker lifecycle, caches, and interactions.
+- `PlasmidMap.tsx` is a deliberate render-engine exception containing tightly coupled SVG, label routing, caches, and interactions.
 - `CircularMapStage.tsx` owns the circular map's responsive viewport measurement, resize stabilization, remembered stage size, and visual controls; the map barrel exports it alongside `PlasmidMap`.
-- `src/domain/circularEllipticCurve.ts` owns label-curve geometry, radial-clearance proofs, and the bounded curvature cache. `circularEllipticCandidateQuality.ts` owns elliptic candidate comparisons and half/side bend summaries; the router retains packing, search, and completed-layout quality measurement.
+- `src/domain/circularConceptRouter.ts` and `circularConceptPacking.ts` own circular callout routing and packing; `circularMapRadiusSolve.ts` owns ring-radius selection.
 - `src/presentation/sequence/` owns nucleotide sequence rows, minimaps, layout, scrolling, and virtualization.
 - `SequenceRows.tsx` is a deliberate render-engine exception containing tightly coupled per-base rendering and interaction lifecycle.
 - `src/domain/primerRowPlacement.ts` owns primer lane assignment, label-overflow spacing, reverse-frame clearance, and row packing-coordinate conversion; the renderer supplies measured geometry.

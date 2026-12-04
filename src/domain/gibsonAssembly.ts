@@ -14,6 +14,7 @@ import {
   type PcrPolymeraseMode,
   type PcrPrimerInput,
 } from './pcr'
+import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from './primerHybridization'
 import { refreshExactPrimerBindings } from './primerSequenceLayout'
 import { calculateAnnealTemperature } from './primerThermodynamics'
 import { snapshotParentalHistoryNode } from './snapgeneHistoryExport'
@@ -977,6 +978,7 @@ export function resolveGibsonPart(
   configIndex: number,
   fragmentIndex = 0,
   colorIndex = fragmentIndex,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
 ): ResolvedGibsonPart {
   const label = gibsonPartLabel(config, fragmentIndex)
   const color = fragmentColor(config.role === 'vector' ? 0 : colorIndex)
@@ -1081,7 +1083,7 @@ export function resolveGibsonPart(
             : 'Please specify two primers.',
       }
     }
-    const listed = listPcrAmplicons(source, config.forwardPrimer, config.reversePrimer)
+    const listed = listPcrAmplicons(source, config.forwardPrimer, config.reversePrimer, hybridization)
     const directed =
       config.amplifyRange != null
         ? directedPcrAmpliconForRange(

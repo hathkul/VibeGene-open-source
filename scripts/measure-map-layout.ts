@@ -1,7 +1,6 @@
+import { layoutCircularConceptCalloutsStrict } from '../src/domain/circularConceptRouter'
 import {
-  chooseCircularMapRadius,
   collectLayoutViolations,
-  layoutEnzymeCallouts,
   layoutLengthMetrics,
   type EnzymeCalloutLayoutInput,
 } from '../src/domain/mapLayout'
@@ -39,19 +38,14 @@ function buildInput(scenario: Scenario): EnzymeCalloutLayoutInput {
   const center = mapSize / 2
   const outerFeatureOffset = 18
   const sites = scenario.starts.map(({ name, start }) => site(name, start))
-  const radius = chooseCircularMapRadius({
-    sites,
-    sequenceLength: scenario.sequenceLength,
-    mapSize,
-    center,
-    outerFeatureOffset,
-  })
   return {
     sites,
     sequenceLength: scenario.sequenceLength,
     mapSize,
     center,
-    radius,
+    radius: mapSize / 2,
+    conceptMinRingGapPx: 30,
+    leaderMinInteriorDegrees: 105,
     outerFeatureOffset,
   }
 }
@@ -96,12 +90,16 @@ const scenarios: Scenario[] = [
 
 for (const scenario of scenarios) {
   const input = buildInput(scenario)
-  const callouts = layoutEnzymeCallouts(input)
+  const { callouts, ringRadius, ringCenter, metrics: routeMetrics } = layoutCircularConceptCalloutsStrict(input)
   const metrics = layoutLengthMetrics(callouts)
-  const violations = collectLayoutViolations(callouts, input)
+  const violations = collectLayoutViolations(callouts, {
+    ...input, radius: ringRadius, centerX: ringCenter.x, centerY: ringCenter.y,
+    mapWidth: routeMetrics.layoutDimensions.width, mapHeight: routeMetrics.layoutDimensions.height,
+    ...(routeMetrics.bendTargetRelaxed ? { leaderMinInteriorDegrees: 0 } : {}),
+  })
 
   console.log(`\n${scenario.name}`)
-  console.log(`radius=${input.radius.toFixed(1)} total=${metrics.total.toFixed(1)} average=${metrics.average.toFixed(1)} violations=${violations.length}`)
+  console.log(`radius=${ringRadius.toFixed(1)} total=${metrics.total.toFixed(1)} average=${metrics.average.toFixed(1)} violations=${violations.length}`)
   if (metrics.longest) {
     console.log(`longest=${metrics.longest.label} ${metrics.longest.total.toFixed(1)}px`)
   }

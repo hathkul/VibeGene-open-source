@@ -1,7 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stableCircularScrollportHeight } from '../../domain/circularMapResponsive'
+import { clampCircularVerticalLabelGapPx } from '../../domain/mapLayout'
 import type { EnzymePreferences } from '../../domain/enzymePreferences'
-import type { LeaderBendAngleStats } from '../../domain/mapLayout'
+import type { CircularConceptRoutingSettings } from '../../domain/circularConceptRouter'
+import { ConceptRouterControlsPanel, ConceptRouterDashboard } from './ConceptRouterDashboard'
+import { parseCircularMapDebugOptions, resolveConceptRouterSettings } from './circularMapDebugOptions'
+import type { ConceptRouterMetricsReport } from './useConceptRouterMetricsReporter'
 import type { PrimerBinding, RestrictionSite, SequenceFeature, SequenceRecord } from '../../domain/types'
 import type { StrandPairSelection } from '../../domain/sequence'
 import type { RestrictionSiteList, SelectionRange } from './mapPrimitives'
@@ -9,7 +13,7 @@ import type { CircularMapDisplaySettings } from './PlasmidMap'
 import { PlasmidMap } from './PlasmidMap'
 
 type StageSize = { width: number; height: number; mapSize: number; minLocked: boolean }
-type MapLayoutMode = 'standard' | 'packedFallback' | 'arcOverflow'
+import type { MapLayoutMode } from './circularMapLayoutHelpers'
 const MIN_ROUTING_MAP_SIZE = 324
 let lastCircularStageSize: StageSize | null = null
 
@@ -74,51 +78,36 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [stageSize, setStageSize] = useState<StageSize>(() => lastCircularStageSize ?? { width: 520, height: 520, mapSize: 520, minLocked: true })
-  const [leaderAngleStats, setLeaderAngleStats] = useState<LeaderBendAngleStats | null>(null)
   const [mapLayoutMode, setMapLayoutMode] = useState<MapLayoutMode>('standard')
   const stageSizeRef = useRef(stageSize)
   const visualControlsOpen = displaySettings.circularVisual?.panelOpen === true
   const manualLabelPlacement = displaySettings.circularVisual?.manualLabelPlacement === true
   const outsideLabelFontSizePx = displaySettings.circularVisual?.outsideLabelFontSizePx ?? 12
   const outsideLabelLeaderGapPx = displaySettings.circularVisual?.outsideLabelLeaderGapPx ?? 6
+  const verticalLabelRowGapPx = clampCircularVerticalLabelGapPx(displaySettings.circularVisual?.verticalLabelRowGapPx)
   const enzymeFontWeight = displaySettings.circularVisual?.enzymeFontWeight ?? 500
-  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 800
-  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 600
+  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 700
+  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 500
   const featureInlineFontSizePx = displaySettings.circularVisual?.featureInlineFontSizePx ?? 12
   const featureInlineFontWeight = displaySettings.circularVisual?.featureInlineFontWeight ?? 400
-  const ringGap = displaySettings.labelRouting.ellipticRingGap ?? 0
-  const labelCurveShape = displaySettings.labelRouting.labelCurveShape ?? 'arcs'
-  const softRingFloorDiameterPercent = Math.round(
-    (displaySettings.labelRouting.softRingFloorDiameterRatio ?? 0.5) * 100,
-  )
-  const autoRingScalePercent = Math.round(
-    (displaySettings.labelRouting.autoRingScaleRatio ?? 1) * 100,
-  )
-  const sideBudgetSetting = displaySettings.labelRouting.ellipticSideBudget
-  const horizontalGapSetting = displaySettings.labelRouting.ellipticHorizontalGapPx
-  const verticalGapSetting = displaySettings.labelRouting.ellipticVerticalGapPx
-  const arcHorizontalGapSetting = displaySettings.labelRouting.arcHorizontalGapPx ?? null
-  const arcHalvesLinked = displaySettings.labelRouting.arcHalvesLinked === true
-  const arcUpperVerticalGapSetting = displaySettings.labelRouting.arcUpperVerticalGapPx ?? null
-  const arcLowerVerticalGapSetting = displaySettings.labelRouting.arcLowerVerticalGapPx ?? null
-  const arcUpperTipAngleDegrees = displaySettings.labelRouting.arcUpperTipAngleDegrees ?? null
-  const arcLowerTipAngleDegrees = displaySettings.labelRouting.arcLowerTipAngleDegrees ?? null
-  const arcCompactOverflowLabels =
-    displaySettings.labelRouting.arcCompactOverflowLabels === true
-  const raySlideEnabled = displaySettings.labelRouting.ellipticRaySlideEnabled === true
-  const raySlideClearancePx = displaySettings.labelRouting.ellipticRaySlideClearancePx ?? 4
-  const radialImplodeEnabled = displaySettings.labelRouting.ellipticRadialImplodeEnabled === true
-  const radialImplodeClearancePx = displaySettings.labelRouting.ellipticRadialImplodeClearancePx ?? 4
-  const radialImplodeMinRingDistancePx = displaySettings.labelRouting.ellipticRadialImplodeMinRingDistancePx ?? 24
-  const balanceRingEnabled = displaySettings.labelRouting.ellipticBalanceRing !== false
-  const autoSideBudgetEstimate = 64
+  const debugOptions = useMemo(() => parseCircularMapDebugOptions(typeof window === 'undefined' ? '' : window.location.search), [])
+  const conceptControls = resolveConceptRouterSettings(debugOptions, displaySettings.labelRouting.concept)
+  const [conceptSnapshot, setConceptSnapshot] = useState<ConceptRouterMetricsReport | null>(null)
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [conceptStage, setConceptStage] = useState(debugOptions.conceptStage)
+  const [previewGap, setPreviewGap] = useState<number | null>(null)
+  const debugId = `${svgIdScope}-circular-router-debug`
+  const toggleDebug = () => {
+    setDebugOpen(!debugOpen)
+    if (debugOpen) setConceptStage('curveNarrowed')
+  }
 
-  function patchLabelRouting(patch: Partial<CircularMapDisplaySettings['labelRouting']>) {
+  function patchConceptControls(patch: Partial<CircularConceptRoutingSettings>) {
     onDisplaySettingsChange?.((current) => ({
       ...current,
       labelRouting: {
         ...current.labelRouting,
-        ...patch,
+        concept: { ...current.labelRouting.concept, ...patch },
       },
     }))
   }
@@ -248,354 +237,12 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
     <div className={`map-stage ${stageSize.minLocked ? 'is-min-locked' : ''}`} ref={stageRef}>
       {visualControlsOpen && onDisplaySettingsChange ? (
         <div className="elliptic-ring-gap-control circular-visual-controls" onPointerDown={(event) => event.stopPropagation()}>
-          <label>
-            <span className="elliptic-ring-gap-label">
-              Soft ring floor {softRingFloorDiameterPercent}% · minimum ring diameter
-            </span>
-            <input
-              type="range"
-              min={30}
-              max={90}
-              step={2}
-              value={softRingFloorDiameterPercent}
-              aria-label="Preferred minimum ring diameter as a percentage of the circular map viewport"
-              onChange={(event) =>
-                patchLabelRouting({
-                  softRingFloorDiameterRatio: Number(event.target.value) / 100,
-                })
-              }
-            />
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">
-              Auto ring size {autoRingScalePercent}% · ceiling relative to automatic
-            </span>
-            <input
-              type="range"
-              min={40}
-              max={100}
-              step={5}
-              value={autoRingScalePercent}
-              aria-label="Maximum ring size as a percentage of the automatically calculated size"
-              onChange={(event) =>
-                patchLabelRouting({
-                  autoRingScaleRatio: Number(event.target.value) / 100,
-                })
-              }
-            />
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">
-              Ring gap {ringGap}px · room outside ring before ray-slide
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={160}
-              step={4}
-              value={ringGap}
-              aria-label="Clearance between ring and label oval; also limits how far ray-slide can move inward"
-              onChange={(event) => patchLabelRouting({ ellipticRingGap: Number(event.target.value) })}
-            />
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">
-              Side reserve{' '}
-              {sideBudgetSetting === null
-                ? `auto (~${autoSideBudgetEstimate}px)`
-                : `${sideBudgetSetting}px`}{' '}
-              · higher → smaller ring (set before ray-slide)
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={200}
-              step={4}
-              value={sideBudgetSetting === null ? 200 : sideBudgetSetting}
-              aria-label="Horizontal pixels reserved for side labels when sizing the ring; higher shrinks the ring; max is auto"
-              onChange={(event) => {
-                const next = Number(event.target.value)
-                patchLabelRouting({ ellipticSideBudget: next >= 200 ? null : next })
-              }}
-            />
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">Label placement curve</span>
-            <select
-              className="elliptic-curve-shape-select"
-              value={labelCurveShape}
-              aria-label="Outside label placement curve"
-              onChange={(event) =>
-                patchLabelRouting({ labelCurveShape: event.target.value === 'arcs' ? 'arcs' : 'ellipse' })
-              }
-            >
-              <option value="ellipse">Ellipse</option>
-              <option value="arcs">Two arcs</option>
-            </select>
-          </label>
-          {labelCurveShape === 'ellipse' ? (
-            <>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Oval horizontal gap {horizontalGapSetting === null ? 'Auto' : `${horizontalGapSetting}px`}
-                  {' '}· controls ellipse width only
-                </span>
-                <input
-                  type="range"
-                  min={16}
-                  max={256}
-                  step={8}
-                  value={horizontalGapSetting === null ? 256 : horizontalGapSetting}
-                  aria-label="Horizontal distance from the ring to the label ellipse; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    patchLabelRouting({ ellipticHorizontalGapPx: next >= 256 ? null : next })
-                  }}
-                />
-              </label>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Oval vertical gap {verticalGapSetting === null ? 'Auto' : `${verticalGapSetting}px`}
-                  {' '}· controls ellipse height only
-                </span>
-                <input
-                  type="range"
-                  min={16}
-                  max={416}
-                  step={8}
-                  value={verticalGapSetting === null ? 416 : verticalGapSetting}
-                  aria-label="Vertical distance from the ring to the label ellipse; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    patchLabelRouting({ ellipticVerticalGapPx: next >= 416 ? null : next })
-                  }}
-                />
-              </label>
-            </>
-          ) : (
-            <>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Arc equator gap {arcHorizontalGapSetting === null ? 'Auto' : `${arcHorizontalGapSetting}px`}
-                  {' '}· 3h / 9h width
-                </span>
-                <input
-                  type="range"
-                  min={16}
-                  max={256}
-                  step={8}
-                  value={arcHorizontalGapSetting === null ? 256 : arcHorizontalGapSetting}
-                  aria-label="Horizontal distance from the ring to the two-arc curve; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    patchLabelRouting({ arcHorizontalGapPx: next >= 256 ? null : next })
-                  }}
-                />
-              </label>
-              <label className="elliptic-ring-gap-check">
-                <input
-                  type="checkbox"
-                  checked={arcHalvesLinked}
-                  aria-label="Link upper and lower arc controls"
-                  onChange={(event) =>
-                    patchLabelRouting(
-                      event.target.checked
-                        ? {
-                            arcHalvesLinked: true,
-                            arcLowerVerticalGapPx: arcUpperVerticalGapSetting,
-                            arcLowerTipAngleDegrees: arcUpperTipAngleDegrees,
-                          }
-                        : { arcHalvesLinked: false },
-                    )
-                  }
-                />
-                <span>Link upper/lower arc controls</span>
-              </label>
-              <label className="elliptic-ring-gap-check">
-                <input
-                  type="checkbox"
-                  checked={arcCompactOverflowLabels}
-                  aria-label="Keep labels closer to the map in arc overflow mode without reducing the minimum leader bend angle"
-                  onChange={(event) =>
-                    patchLabelRouting({ arcCompactOverflowLabels: event.target.checked })
-                  }
-                />
-                <span>Compact overflow labels toward map</span>
-              </label>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Upper polar gap{' '}
-                  {arcUpperVerticalGapSetting === null ? 'Auto' : `${arcUpperVerticalGapSetting}px`}
-                  {' '}· minimum 12h tip distance
-                </span>
-                <input
-                  type="range"
-                  min={16}
-                  max={416}
-                  step={8}
-                  value={arcUpperVerticalGapSetting === null ? 416 : arcUpperVerticalGapSetting}
-                  aria-label="Minimum vertical distance from the ring to the upper pointed arc tip; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    const value = next >= 416 ? null : next
-                    patchLabelRouting({
-                      arcUpperVerticalGapPx: value,
-                      ...(arcHalvesLinked ? { arcLowerVerticalGapPx: value } : {}),
-                    })
-                  }}
-                />
-              </label>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Upper maximum tip angle{' '}
-                  {arcUpperTipAngleDegrees === null ? 'Auto' : `${arcUpperTipAngleDegrees}°`}
-                  {' '}· density may sharpen it
-                </span>
-                <input
-                  type="range"
-                  min={70}
-                  max={180}
-                  step={5}
-                  value={arcUpperTipAngleDegrees ?? 180}
-                  aria-label="Bluntest allowed angle where the label arcs meet at the upper pole; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    const value = next >= 180 ? null : next
-                    patchLabelRouting({
-                      arcUpperTipAngleDegrees: value,
-                      ...(arcHalvesLinked ? { arcLowerTipAngleDegrees: value } : {}),
-                    })
-                  }}
-                />
-              </label>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Lower polar gap{' '}
-                  {arcLowerVerticalGapSetting === null ? 'Auto' : `${arcLowerVerticalGapSetting}px`}
-                  {' '}· minimum 6h tip distance
-                </span>
-                <input
-                  type="range"
-                  min={16}
-                  max={416}
-                  step={8}
-                  value={arcLowerVerticalGapSetting === null ? 416 : arcLowerVerticalGapSetting}
-                  disabled={arcHalvesLinked}
-                  aria-label="Minimum vertical distance from the ring to the lower pointed arc tip; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    patchLabelRouting({ arcLowerVerticalGapPx: next >= 416 ? null : next })
-                  }}
-                />
-              </label>
-              <label>
-                <span className="elliptic-ring-gap-label">
-                  Lower maximum tip angle{' '}
-                  {arcLowerTipAngleDegrees === null ? 'Auto' : `${arcLowerTipAngleDegrees}°`}
-                  {' '}· density may sharpen it
-                </span>
-                <input
-                  type="range"
-                  min={70}
-                  max={180}
-                  step={5}
-                  value={arcLowerTipAngleDegrees ?? 180}
-                  disabled={arcHalvesLinked}
-                  aria-label="Bluntest allowed angle where the label arcs meet at the lower pole; maximum is automatic"
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
-                    patchLabelRouting({ arcLowerTipAngleDegrees: next >= 180 ? null : next })
-                  }}
-                />
-              </label>
-            </>
-          )}
-          <div className="circular-leader-angle-stats" aria-label="Leader bend angle statistics">
-            <span>Leader bend angles</span>
-            {leaderAngleStats ? (
-              <strong>
-                min {leaderAngleStats.min.toFixed(1)}° · mean {leaderAngleStats.mean.toFixed(1)}° · max{' '}
-                {leaderAngleStats.max.toFixed(1)}°
-              </strong>
-            ) : (
-              <strong>—</strong>
-            )}
-            <small>{leaderAngleStats?.count ?? 0} leaders · 180° straight · below 90° acute</small>
-          </div>
-          {mapLayoutMode === 'arcOverflow' ? (
-            <div className="circular-arc-overflow-status" role="status">
-              Arc overflow layout · content exceeds viewport; scrolling enabled
-            </div>
-          ) : null}
-          <label className="elliptic-ring-gap-check">
-            <input
-              type="checkbox"
-              checked={raySlideEnabled}
-              aria-label="Slide labels horizontally toward their site rays"
-              onChange={(event) => patchLabelRouting({ ellipticRaySlideEnabled: event.target.checked })}
-            />
-            <span className="elliptic-ring-gap-label">Horizontal travel toward rays</span>
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">Ray stop gap {raySlideClearancePx}px · horiz. to polar neighbor</span>
-            <input
-              type="range"
-              min={0}
-              max={16}
-              step={1}
-              value={raySlideClearancePx}
-              disabled={!raySlideEnabled}
-              aria-label="Minimum horizontal gap to the more polar neighbor when sliding a label toward its ray"
-              onChange={(event) => patchLabelRouting({ ellipticRaySlideClearancePx: Number(event.target.value) })}
-            />
-          </label>
-          <label className="elliptic-ring-gap-check">
-            <input
-              type="checkbox"
-              checked={radialImplodeEnabled}
-              aria-label="Move labels radially toward the ring after horizontal travel"
-              onChange={(event) => patchLabelRouting({ ellipticRadialImplodeEnabled: event.target.checked })}
-            />
-            <span className="elliptic-ring-gap-label">Radial implosion toward ring</span>
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">Radial stop gap {radialImplodeClearancePx}px · labels / leaders</span>
-            <input
-              type="range"
-              min={0}
-              max={16}
-              step={1}
-              value={radialImplodeClearancePx}
-              disabled={!radialImplodeEnabled}
-              aria-label="Minimum gap to other labels or leaders when imploding radially"
-              onChange={(event) => patchLabelRouting({ ellipticRadialImplodeClearancePx: Number(event.target.value) })}
-            />
-          </label>
-          <label>
-            <span className="elliptic-ring-gap-label">
-              Implosion threshold {radialImplodeMinRingDistancePx}px · min distance to ring
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={120}
-              step={4}
-              value={radialImplodeMinRingDistancePx}
-              disabled={!radialImplodeEnabled}
-              aria-label="Minimum distance from the ring edge to a label box when imploding"
-              onChange={(event) => patchLabelRouting({ ellipticRadialImplodeMinRingDistancePx: Number(event.target.value) })}
-            />
-          </label>
-          <label className="elliptic-ring-gap-check">
-            <input
-              type="checkbox"
-              checked={balanceRingEnabled}
-              aria-label="Move the plasmid ring toward the emptiest pocket among outer labels"
-              onChange={(event) => patchLabelRouting({ ellipticBalanceRing: event.target.checked })}
-            />
-            <span className="elliptic-ring-gap-label">Move ring to farthest point</span>
-          </label>
-          <div className="elliptic-ring-gap-divider" />
+          <ConceptRouterControlsPanel
+            controls={conceptControls}
+            publishControls={patchConceptControls}
+            onGapPreview={setPreviewGap}
+            referenceRadius={conceptSnapshot?.metrics?.referenceRadiusLocked ? conceptSnapshot.metrics.ring.autoRadius : undefined}
+          />
           <label>
             <span className="elliptic-ring-gap-label">Outside label size {outsideLabelFontSizePx}px</span>
             <input
@@ -606,7 +253,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={outsideLabelFontSizePx}
               aria-label="Font size for outside circular map labels"
               onChange={(event) => patchCircularVisual({ outsideLabelFontSizePx: Number(event.target.value) })}
-            />
+          />
           </label>
           <label>
             <span className="elliptic-ring-gap-label">Enzyme / primer leader gap {outsideLabelLeaderGapPx}px</span>
@@ -618,7 +265,19 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={outsideLabelLeaderGapPx}
               aria-label="Horizontal gap between circular enzyme and primer labels and their leaders"
               onChange={(event) => patchCircularVisual({ outsideLabelLeaderGapPx: Number(event.target.value) })}
-            />
+          />
+          </label>
+          <label>
+            <span className="elliptic-ring-gap-label">Vertical label row clearance {verticalLabelRowGapPx}px</span>
+            <input
+              type="range"
+              min={0}
+              max={8}
+              step={0.5}
+              value={verticalLabelRowGapPx}
+              aria-label="Vertical clearance between circular outside-label rows"
+              onChange={(event) => patchCircularVisual({ verticalLabelRowGapPx: Number(event.target.value) })}
+          />
           </label>
           <label>
             <span className="elliptic-ring-gap-label">Enzyme weight {enzymeFontWeight}</span>
@@ -630,7 +289,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={enzymeFontWeight}
               aria-label="Font weight for normal restriction enzyme labels"
               onChange={(event) => patchCircularVisual({ enzymeFontWeight: Number(event.target.value) })}
-            />
+          />
           </label>
           <label>
             <span className="elliptic-ring-gap-label">Unique enzyme weight {uniqueEnzymeFontWeight}</span>
@@ -642,7 +301,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={uniqueEnzymeFontWeight}
               aria-label="Font weight for unique restriction enzyme labels"
               onChange={(event) => patchCircularVisual({ uniqueEnzymeFontWeight: Number(event.target.value) })}
-            />
+          />
           </label>
           <label>
             <span className="elliptic-ring-gap-label">Primer weight {primerFontWeight}</span>
@@ -654,7 +313,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={primerFontWeight}
               aria-label="Font weight for primer labels"
               onChange={(event) => patchCircularVisual({ primerFontWeight: Number(event.target.value) })}
-            />
+          />
           </label>
           <div className="elliptic-ring-gap-divider" />
           <label>
@@ -667,7 +326,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={featureInlineFontSizePx}
               aria-label="Font size for in-line feature names on the map"
               onChange={(event) => patchCircularVisual({ featureInlineFontSizePx: Number(event.target.value) })}
-            />
+          />
           </label>
           <label>
             <span className="elliptic-ring-gap-label">Feature name weight {featureInlineFontWeight}</span>
@@ -679,7 +338,7 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
               value={featureInlineFontWeight}
               aria-label="Font weight for in-line feature names on the map"
               onChange={(event) => patchCircularVisual({ featureInlineFontWeight: Number(event.target.value) })}
-            />
+          />
           </label>
           <button
             type="button"
@@ -689,6 +348,13 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
           >
             {manualLabelPlacement ? 'Done placing labels' : 'Manual label placement'}
           </button>
+          <button type="button" aria-expanded={debugOpen} aria-controls={debugId} onClick={toggleDebug}>Debug</button>
+          <div id={debugId} hidden={!debugOpen}>
+            {debugOpen && (
+              <ConceptRouterDashboard snapshot={conceptSnapshot} stage={conceptStage}
+                onStageChange={setConceptStage} maxTurn={conceptControls.maxTurn} />
+            )}
+          </div>
           {onSaveVisualSettings || onRevertVisualSettings ? (
             <div className="visual-controls-footer">
               {onRevertVisualSettings ? (
@@ -733,8 +399,10 @@ export function CircularMapStage<T extends CircularMapDisplaySettings>({
         onFeatureEdit={onFeatureEdit}
         onFeatureOpenAsProtein={onFeatureOpenAsProtein}
         onPrimerEdit={onPrimerEdit}
-        onLeaderAngleStatsChange={setLeaderAngleStats}
         onLayoutModeChange={setMapLayoutMode}
+        onConceptMetricsChange={visualControlsOpen ? setConceptSnapshot : undefined}
+        conceptStageOverride={visualControlsOpen ? conceptStage : debugOptions.conceptStage}
+        previewGap={visualControlsOpen ? previewGap : null}
         onRenameRecord={onRenameRecord}
         onEditMapLabel={onEditMapLabel}
       />

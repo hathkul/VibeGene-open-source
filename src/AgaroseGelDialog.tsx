@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from './domain/primerHybridization'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { CloningWorkspaceRenderArgs } from './cloningWorkspaceTypes'
@@ -97,6 +98,7 @@ function sourceOptionValue(option: SourceOption): string {
 }
 
 type AgaroseGelDialogProps = {
+  primerHybridization?: PrimerHybridizationParams
   currentRecord: SequenceRecord
   currentTabId: string
   /** Prefill sample lanes; defaults to current construct. */
@@ -150,6 +152,7 @@ function useStableCallback<Args extends readonly unknown[], Result>(callback: (.
 export function AgaroseGelDialog({
   currentRecord,
   currentTabId,
+  primerHybridization = defaultPrimerHybridizationParams,
   initialSamples,
   libraryMemberSources = [],
   currentSourceLabel,
@@ -217,17 +220,18 @@ export function AgaroseGelDialog({
       getSourceSvg: getGelSvg,
       currentRecordName: currentRecord.name,
       lanes,
+      primerHybridization,
       gelPercent,
       gelMatrix,
       resolveLadder: resolveStoredMwLadder,
       setExpandedLanes,
       browser: exportBrowser,
     }) : createUnavailableAgaroseGelExportController(),
-    [currentRecord.name, exportBrowser, gelMatrix, gelPercent, getGelSvg, lanes],
+    [currentRecord.name, exportBrowser, gelMatrix, gelPercent, getGelSvg, lanes, primerHybridization],
   )
   const lanePlans = useMemo(() => lanes.map((lane) => lane.kind === 'sample'
-    ? (() => { const fragments = listGelLaneFragments(lane); return { kind: 'sample' as const, fragments, bands: fragments } })()
-    : { kind: 'mw' as const, bands: listGelLaneBands(lane, resolveStoredMwLadder) }), [lanes])
+    ? (() => { const fragments = listGelLaneFragments(lane, primerHybridization); return { kind: 'sample' as const, fragments, bands: fragments } })()
+    : { kind: 'mw' as const, bands: listGelLaneBands(lane, resolveStoredMwLadder) }), [lanes, primerHybridization])
   useEffect(() => {
     if (!footerMenu) return
     const onPointerDown = (event: globalThis.PointerEvent) => {
@@ -898,8 +902,8 @@ export function AgaroseGelDialog({
     if (!activeSample?.record || activeSample.digestMode !== 'pcr' || !firstPcrPrimerId) {
       return [] as Primer[]
     }
-    return listSecondPcrPrimerOptions(activeSample.record, firstPcrPrimerId)
-  }, [activeSample, firstPcrPrimerId])
+    return listSecondPcrPrimerOptions(activeSample.record, firstPcrPrimerId, primerHybridization)
+  }, [activeSample, firstPcrPrimerId, primerHybridization])
 
   function setPcrPrimerSlot(slot: 0 | 1, primerId: string) {
     if (!activeSample?.record || activeSample.digestMode !== 'pcr') return
@@ -909,7 +913,7 @@ export function AgaroseGelDialog({
         clearFragmentForLane(activeLaneIndex)
         return
       }
-      const partners = listSecondPcrPrimerOptions(activeSample.record, primerId)
+      const partners = listSecondPcrPrimerOptions(activeSample.record, primerId, primerHybridization)
       const keepSecond =
         activeSample.primerIds[1] && partners.some((primer) => primer.id === activeSample.primerIds[1])
           ? activeSample.primerIds[1]!
@@ -955,7 +959,7 @@ export function AgaroseGelDialog({
     }
 
     if (current.length === 1) {
-      const partners = listSecondPcrPrimerOptions(activeSample.record, current[0]!)
+      const partners = listSecondPcrPrimerOptions(activeSample.record, current[0]!, primerHybridization)
       if (partners.some((primer) => primer.id === primerId)) {
         setPcrPrimerSlot(1, primerId)
         return
@@ -966,7 +970,7 @@ export function AgaroseGelDialog({
     }
 
     // Already have a pair — replace second if compatible with first, else start new pair.
-    const partners = listSecondPcrPrimerOptions(activeSample.record, current[0]!)
+    const partners = listSecondPcrPrimerOptions(activeSample.record, current[0]!, primerHybridization)
     if (partners.some((primer) => primer.id === primerId)) {
       setPcrPrimerSlot(1, primerId)
       return

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { JSDOM } from 'jsdom'
-import { layoutCircularEllipticCalloutsStrict } from '../src/domain/circularEllipticRouter'
+import { layoutCircularConceptCalloutsStrict } from '../src/domain/circularConceptRouter'
 import { selectEnzymeSitesAllOrNone } from '../src/domain/enzymeLabelBudget'
 import { enzymes, findRestrictionSites } from '../src/domain/enzymes'
 import { parseSnapGene } from '../src/domain/parsers'
@@ -57,7 +57,7 @@ function mapSites(record: SequenceRecord): RestrictionSite[] {
 const mapRecord = load(mapPath)
 const sites = mapSites(mapRecord)
 const route = () => {
-  layoutCircularEllipticCalloutsStrict({
+  layoutCircularConceptCalloutsStrict({
     sites,
     sequenceLength: mapRecord.sequence.length,
     topology: mapRecord.topology,
@@ -69,8 +69,8 @@ const route = () => {
     centerY: 450,
     radius: 270,
     outerFeatureOffset: 18,
-    labelCurveShape: 'arcs',
-    optimizationPass: 'final',
+    conceptMinRingGapPx: 30,
+    leaderMinInteriorDegrees: 105,
     labelForSite: (site) => site.enzyme.name,
     labelWidthForSite: (_site, label) => label.length * 6,
     textHeightForSite: () => 14,

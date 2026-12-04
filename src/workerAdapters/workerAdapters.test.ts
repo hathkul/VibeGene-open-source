@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cloneFixture } from '../domain/fixtures'
-import type { RouterInput, RouterOutput } from '../domain/wasmRouterProtocol'
 import { detectCommonFeaturesWithWorker } from './commonFeatureDetection'
-import { createLabelRouterClient, LabelRouterClient } from './labelRouterClient'
 import { alignTracesWithWorkers } from './traceAlignment'
 import { traceRecordFromSequence } from '../domain/sequenceTraceFactory'
 import { startDnaComparison } from './workerStreams'
@@ -72,34 +70,10 @@ describe('worker execution adapters', () => {
     await expect(detectCommonFeaturesWithWorker(cloneFixture(), [])).resolves.toEqual([])
   })
 
-  it('falls back to local trace alignment and label layout when construction fails', async () => {
+  it('falls back to local trace alignment when construction fails', async () => {
     vi.stubGlobal('Worker', class { constructor() { throw new Error('unavailable') } })
     const trace = traceRecordFromSequence('ACGTACGTACGTACGT', 'read')
     const result = await alignTracesWithWorkers([trace], 'TTACGTACGTACGTACGTAA', 'linear')
     expect(result[0]!.alignment).not.toBeNull()
-    expect(createLabelRouterClient()).toBeNull()
-  })
-
-  it('rejects pending label requests on worker errors', async () => {
-    const worker = new FakeWorker()
-    const client = new LabelRouterClient(worker as unknown as Worker)
-    const request = client.route({} as RouterInput)
-    worker.dispatchEvent(new Event('error'))
-    await expect(request).rejects.toBeInstanceOf(Event)
-    client.dispose()
-  })
-
-  it('routes matching label responses and rejects pending work on disposal', async () => {
-    const worker = new FakeWorker()
-    const client = new LabelRouterClient(worker as unknown as Worker)
-    const first = client.route({} as RouterInput)
-    const second = client.route({} as RouterInput)
-    const output = { placedCount: 2 } as RouterOutput
-    worker.send({ id: 2, output })
-    await expect(second).resolves.toBe(output)
-    client.dispose()
-    await expect(first).rejects.toThrow('disposed')
-    await expect(client.route({} as RouterInput)).rejects.toThrow('disposed')
-    expect(worker.terminated).toBe(1)
   })
 })

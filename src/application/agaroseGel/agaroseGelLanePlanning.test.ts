@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams } from '../../domain/primerHybridization'
 import { describe, expect, it } from 'vitest'
 import { defaultConstructProperties } from '../../domain/constructProperties'
 import { reverseComplement } from '../../domain/sequence'
@@ -56,6 +57,24 @@ function sampleLane(overrides: Partial<GelSampleLane> = {}): GelSampleLane {
 }
 
 describe('agarose gel lane planning', () => {
+  it('uses the active hybridization cutoff for PCR partners, bands and exports', () => {
+    const forward = 'AAAAAAAAAT'
+    const reverse = 'ATTTTTTTTA'
+    const record = dnaRecord('cold', `GGGG${forward}CCCCCCCCCC${reverseComplement(reverse)}GGGG`)
+    record.primers = [
+      { id: 'f', name: 'F', sequence: forward, color: 'forward-test', bindings: [] },
+      { id: 'r', name: 'R', sequence: reverse, color: 'reverse-test', bindings: [] },
+    ]
+    const lane = sampleLane({ record, digestMode: 'pcr', primerIds: ['f', 'r'] })
+    const settings = { ...defaultPrimerHybridizationParams, minMeltingTemperature: 0 }
+    expect(listSecondPcrPrimerOptions(record, 'f')).toHaveLength(0)
+    expect(listSecondPcrPrimerOptions(record, 'f', settings).map((primer) => primer.id)).toContain('r')
+    expect(listGelLaneFragments(lane)).toHaveLength(0)
+    expect(listGelLaneFragments(lane, settings).map((fragment) => fragment.length)).toEqual([30])
+    expect(buildGelFragmentListText([lane], 1, 'agarose', () => ladder, settings)).toContain('30')
+    expect(buildGelBandPrintHtml([lane], () => ladder, settings)).toContain('30 bp')
+  })
+
   it('keeps the MW lane first, preserves source records, and pads four cut slots', () => {
     const record = dnaRecord('source')
     const [mw, sample, empty] = createInitialGelLanes([

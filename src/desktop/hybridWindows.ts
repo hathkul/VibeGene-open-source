@@ -1,3 +1,4 @@
+import type { PrimerHybridizationParams } from '../domain/primerHybridization'
 import { isTauriRuntime } from './tauriRuntime'
 import type { BackgroundThrottlingPolicy } from '@tauri-apps/api/window'
 import { destroyDesktopWindowSafely } from './windowCloseGuard'
@@ -199,6 +200,7 @@ export type DatabasePayload = {
 }
 
 export type AgaroseGelPayload = {
+  primerHybridization?: PrimerHybridizationParams
   /** Snapshot of the construct that opened the gel. Optional for blank standalone opens. */
   currentRecord?: SequenceRecord
   /** Main-window tab id so the gel can list other open constructs. */

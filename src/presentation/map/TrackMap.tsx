@@ -96,7 +96,7 @@ import {
   SelectedMapCalloutLabel,
   SelectedPrimerMapLabel,
 } from './mapComponents'
-import { enzymeCalloutMatchesHover, mapCalloutLabelParts, mapCalloutLabelWidth } from './mapCalloutLabel'
+import { enzymeCalloutMatchesHover, featureCalloutPaintJoin, mapCalloutLabelParts, mapCalloutLabelWidth } from './mapCalloutLabel'
 import { selectEnzymeSitesAllOrNone } from '../../domain/enzymeLabelBudget'
 import { enzymeLabelDisplayStyle } from '../../domain/enzymePreferences'
 import { enzymeSiteDisplayName } from '../../domain/methylation'
@@ -368,8 +368,8 @@ export function TrackMap({
   const enzymeTooltip = useEnzymeHoverTooltip()
   const outsideLabelFontSizePx = displaySettings.circularVisual?.outsideLabelFontSizePx ?? 12
   const enzymeFontWeight = displaySettings.circularVisual?.enzymeFontWeight ?? 500
-  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 800
-  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 600
+  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 700
+  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 500
   const featureInlineFontSizePx = displaySettings.circularVisual?.featureInlineFontSizePx ?? 12
   const featureInlineFontWeight = displaySettings.circularVisual?.featureInlineFontWeight ?? 400
   const allowLinearOuterFeatureLabels =
@@ -1671,6 +1671,7 @@ export function TrackMap({
           }
           if (site.match === '__feature_callout__') {
             const featureInfo = linearExternalFeatureSiteKeys.get(siteKey(site))
+            const paint = featureCalloutPaintJoin(box, elbow, outsideLabelFontSizePx + 2, callout.labelCurveNearInset ?? 0)
             return (
               <g
                 key={`feature-callout-${site.enzyme.name}-${site.start}-${index}`}
@@ -1688,15 +1689,15 @@ export function TrackMap({
                 onPointerUp={(event) => event.stopPropagation()}
               >
                 <polyline
-                  points={`${anchor.x},${anchor.y} ${elbow.x},${elbow.y} ${connectorEnd.x},${connectorEnd.y}`}
+                  points={`${anchor.x},${anchor.y} ${elbow.x},${elbow.y} ${paint.x},${paint.y}`}
                 />
                 <rect
                   x={box.left}
-                  y={box.top}
+                  y={paint.top}
                   width={box.right - box.left}
-                  height={box.bottom - box.top}
-                  rx="6"
-                  ry="6"
+                  height={paint.bottom - paint.top}
+                  rx={paint.radius}
+                  ry={paint.radius}
                 />
                 <text
                   x={(box.left + box.right) / 2}

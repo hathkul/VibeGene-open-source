@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
-import { enzymeLabelDisplayStyle, type EnzymePreferences } from '../../domain/enzymePreferences'
+import { enzymeLabelDisplayStyle, enzymeLabelTextClassName, type EnzymePreferences } from '../../domain/enzymePreferences'
 import { useEnzymeHoverTooltip } from './useEnzymeHoverTooltip'
 import { groupSgRNAFeatures } from '../../domain/sgrna'
 import {
@@ -16,36 +16,24 @@ import {
   SG_RNA_MAP_PAM_ARROW_HALF_WIDTH_PX,
 } from '../../domain/sgrnaVisualLayout'
 import { isOrfFeature } from '../../domain/orfPrediction'
-import { needsFinalRadiusSearch, planInvalidRadiusRecovery, selectFinalCircularRadius } from '../../domain/circularRadiusQuality'
-import { planCircularDemandRadiusSearch } from '../../domain/circularDemandRadiusSearch'
+import { CIRCULAR_POLE_GLYPH_CONTACT_ALLOWANCE_PX, conceptLeaderPoints } from './conceptLeaderAttachment'
 import { useCircularOverflowScroll } from './useCircularOverflowScroll'
-import { proposeCircularWhitespaceCenter } from '../../domain/circularWhitespaceSearch'
 import {
-  collectLayoutViolations,
-  layoutEnzymeCallouts,
-  layoutEnzymeCalloutsPacked,
-  hasNonBoundsLayoutViolations,
-  summarizeLeaderBendAngles,
-  type EnzymeCalloutLayoutResult,
-  type LeaderBendAngleStats,
-  type Segment,
+  segmentIntersectsBox,
+  type EnzymeCallout,
+  type Point,
+  DEFAULT_CIRCULAR_VERTICAL_LABEL_GAP_PX,
+  clampCircularVerticalLabelGapPx,
 } from '../../domain/mapLayout'
 import {
-  buildRadiusProbeLadder,
-  enforceAllOrNoneEnzymeCallouts,
-  expectedEnzymeSiteCounts,
   selectEnzymeSitesAllOrNone,
-  selectPreferredCircularArcRadius,
 } from '../../domain/enzymeLabelBudget'
 import {
   CIRCULAR_FEATURE_HALF_WIDTH_PX,
   CIRCULAR_FEATURE_TRACK_START_PX,
   circularMapTitleFitsInsideRing,
-  fitCircularContentViewport,
-  resolveCircularMapResponsivePolicy,
+  circularMapFeaturePolicy,
 } from '../../domain/circularMapResponsive'
-import {
-} from '../../domain/circularLaneRouter'
 import {
   circularMapAngle,
   circularMapPolarPoint,
@@ -54,6 +42,7 @@ import {
   circularMapSweepRadians,
   circularRulerLabelArc,
   circularRulerLabelRadius,
+  CIRCULAR_BACKBONE_HALF_WIDTH_PX,
   CIRCULAR_RULER_LABEL_FONT_PX,
 } from '../../domain/circularMapGeometry'
 import { circularRulerMarkPositions } from '../../domain/mapRulerMarks'
@@ -84,10 +73,9 @@ import {
   SelectedMapCalloutLabel,
   SelectedPrimerMapLabel,
 } from './mapComponents'
-import { enzymeCalloutMatchesHover, mapCalloutLabelParts, mapCalloutLabelWidth, mapCalloutTextOriginX } from './mapCalloutLabel'
+import { CIRCULAR_ENZYME_LABEL_FAR_PADDING_PX, circularLeaderFacingTextInset, enzymeCalloutMatchesHover, featureCalloutBodyJoin, featureCalloutPaintJoin, mapCalloutLabelParts, mapCalloutLabelWidth, mapCalloutTextOriginX, measureCircularEnzymeLabelWidth } from './mapCalloutLabel'
 import {
   circularMapRulerSelectBandPath,
-  calloutLabelForSite,
   cleavageArrowsOnSegment,
   contrastTextColor,
   darkThemePrimerColor,
@@ -109,21 +97,19 @@ import {
   type RestrictionSiteList,
   type SelectionRange,
 } from './mapPrimitives'
-import type { LabelRouterClient } from '../../domain/labelRouterClient'
-import { useLabelRouterFactory } from './labelRouterContext'
 import { BoundedCache } from '../../domain/boundedCache'
-import { actionProfileSync } from '../../domain/actionProfiler'
-import { ROUTER_KIND, type RouterInput } from '../../domain/wasmRouterProtocol'
-import { parseCircularMapDebugOptions } from './circularMapDebugOptions'
+import { parseCircularMapDebugOptions, resolveConceptRouterSettings, type CircularMapDebugOptions } from './circularMapDebugOptions'
 import {
   buildViewportKey,
   circularLayoutKey,
-  readPersistedRadius,
-  readPersistedStandardFeasible,
-  readWarmRadius,
-  writePersistedRadius,
-  writeWarmRadius,
 } from './circularMapRadiusCache'
+import {
+  resolveCircularMapRadius,
+  type CircularMapLayoutCacheEntry,
+  type CircularMapRadiusSolveScope,
+  type FeatureCalloutLayoutEntry,
+  type SolvedCalloutsSnapshot,
+} from './circularMapRadiusSolve'
 import {
   elapsedMs,
   logRouterProfile,
@@ -132,34 +118,17 @@ import {
   type RouterClock,
   type RouterProfileEntry,
 } from './circularMapDiagnostics'
-import { createCircularMapLayoutHelpers, splitCircularFeatureCallouts } from './circularMapLayoutHelpers'
+import { createCircularMapLayoutHelpers, splitCircularFeatureCallouts, type MapLayoutMode } from './circularMapLayoutHelpers'
+import { useConceptRouterMetricsReporter, type ConceptRouterMetricsReport } from './useConceptRouterMetricsReporter'
+import { applyConceptRouterStageView } from './conceptRouterStageView'
+import { CONCEPT_MINIMUM_RING_RADIUS_PX, prepareConceptGapPreview, type CircularConceptRoutingSettings } from '../../domain/circularConceptRouter'
 
 export type CircularMapDisplaySettings = {
   enzymes: { visible: boolean; showPositions: boolean }
   features: { labelsVisible: boolean; externalLabels: boolean }
   primers: { visible: boolean }
   labelRouting: {
-    minMapRadiusRatio: number
-    softRingFloorDiameterRatio: number
-    autoRingScaleRatio?: number
-    labelCurveShape?: 'ellipse' | 'arcs'
-    ellipticRingGap: number
-    ellipticSideBudget: number | null
-    ellipticHorizontalGapPx: number | null
-    ellipticVerticalGapPx: number | null
-    arcHorizontalGapPx?: number | null
-    arcHalvesLinked?: boolean
-    arcUpperVerticalGapPx?: number | null
-    arcLowerVerticalGapPx?: number | null
-    arcUpperTipAngleDegrees?: number | null
-    arcLowerTipAngleDegrees?: number | null
-    arcCompactOverflowLabels?: boolean
-    ellipticRaySlideEnabled?: boolean
-    ellipticRaySlideClearancePx?: number
-    ellipticRadialImplodeEnabled?: boolean
-    ellipticRadialImplodeClearancePx?: number
-    ellipticRadialImplodeMinRingDistancePx?: number
-    ellipticBalanceRing?: boolean
+    concept?: Partial<CircularConceptRoutingSettings>
     maxEnzymeSiteLabels: number | null
     maxPrimerSiteLabels: number | null
     showAllPrimers: boolean
@@ -169,6 +138,7 @@ export type CircularMapDisplaySettings = {
     manualLabelPlacement?: boolean
     outsideLabelFontSizePx?: number
     outsideLabelLeaderGapPx?: number
+    verticalLabelRowGapPx?: number
     enzymeFontWeight?: number
     uniqueEnzymeFontWeight?: number
     primerFontWeight?: number
@@ -187,77 +157,56 @@ type PrimerCalloutMeta = {
   anneal5Prime: number
   anneal3Prime: number
 }
-type MapLayoutMode = 'standard' | 'packedFallback' | 'arcOverflow'
 const SELECTION_MARKER_HALF_LENGTH = 27
 const MAX_PRIORITY_OUTER_FEATURE_LABELS = 50
 const MAX_SEQUENCE_FOR_OUTER_FEATURE_LABELS = 20_000
-const CIRCULAR_ROUTER_CACHE_VERSION = '2026-11-17-finalist-quality'
+const CIRCULAR_ROUTER_CACHE_VERSION = '2026-11-27-layout-cost'
 const CIRCULAR_MAP_CONTENT_PADDING_PX = 10
 const CIRCULAR_MAP_BELOW_TITLE_HEIGHT_PX = 54
+const CIRCULAR_LEADER_PADDING_REDUCTION = 1.7
+const CIRCULAR_FEATURE_BADGE_PADDING_PX = 9
+const CIRCULAR_FEATURE_NEAR_BADGE_PADDING_PX = CIRCULAR_FEATURE_BADGE_PADDING_PX / CIRCULAR_LEADER_PADDING_REDUCTION
+const CIRCULAR_FEATURE_TOTAL_BADGE_PADDING_PX = CIRCULAR_FEATURE_BADGE_PADDING_PX + CIRCULAR_FEATURE_NEAR_BADGE_PADDING_PX
+const CIRCULAR_SELECTED_BADGE_PADDING_PX = 7
 
-type FeatureCalloutLayoutEntry =
-  | {
-      kind: 'inner'
-      anchor: { x: number; y: number }
-      labelPoint: { x: number; y: number }
-      labelPath: string
-      labelStart: number
-      labelEnd: number
-      withLine: boolean
-    }
-  | {
-      kind: 'outer'
-      callout: ReturnType<typeof layoutEnzymeCallouts>[number]
-      renderLevel: number
-    }
-
-type CircularMapBaseLayouts = {
-  featureCallouts: Map<string, FeatureCalloutLayoutEntry>
-  /** Body track overrides from outer-label re-pack (applied even if the callout was dropped). */
-  featureBodyLevels: Map<string, number>
-  /** Segment chosen to carry each feature's label (longest fitting body, else longest). */
-  preferredLabelSegmentIds: Set<string>
-  /** Multi-segment features whose names fit better on an otherwise-empty gap connector. */
-  gapLabelConnectors: Map<string, ReturnType<typeof featureGapConnectors>[number]>
-  enzymeCallouts: ReturnType<typeof layoutEnzymeCallouts>
-  hasOuterFeatureCallouts: boolean
-  packedModeUsed: boolean
-  mode: MapLayoutMode
-  routerInvalid: boolean
-  routerComplete: boolean
-  routerGeometryViolation?: boolean | null
-  profileEntries: RouterProfileEntry[]
-  ringCenterX?: number
-  ringCenterY?: number
-}
-
-type CircularMapLayoutCacheEntry = {
-  radiusCacheKey: string
-  viewportKey: string
-  radius: number
-  solvedCallouts: {
-    cacheKey: string
-    radius: number
-    outerFeatureInfos: FeatureRenderInfo[]
-    routed: {
-      callouts: ReturnType<typeof layoutEnzymeCallouts>
-      candidates: Array<{ info: FeatureRenderInfo; site: RestrictionSite }>
-      violations: string[]
-      baseSiteCount: number
-      packedUsed: boolean
-      strictInvalid: boolean
-      placementFailure?: boolean | null
-      nonBoundsGeometryViolation?: boolean | null
-      overflowMode?: boolean
-      mode: MapLayoutMode
+function selectedCalloutHighlightBox(
+  callout: EnzymeCallout,
+  callouts: EnzymeCallout[],
+  featureCallouts: Map<string, FeatureCalloutLayoutEntry>,
+  viewTop: number,
+  viewBottom: number,
+) {
+  const blockers = [
+    ...callouts,
+    ...[...featureCallouts.values()].flatMap((layout) => layout.kind === 'outer' ? [layout.callout] : []),
+  ]
+  const box = callout.box
+  let topGrowth = Math.min(2, Math.max(0, box.top - viewTop))
+  let bottomGrowth = Math.min(2, Math.max(0, viewBottom - box.bottom))
+  for (const other of blockers) {
+    if (other === callout) continue
+    const overlapsHorizontally = box.left < other.box.right && box.right > other.box.left
+    if (!overlapsHorizontally) continue
+    if (other.box.bottom <= box.top) {
+      topGrowth = Math.min(topGrowth, Math.max(0, (box.top - other.box.bottom) / 2))
+    } else if (other.box.top >= box.bottom) {
+      bottomGrowth = Math.min(bottomGrowth, Math.max(0, (other.box.top - box.bottom) / 2))
+    } else {
+      topGrowth = 0
+      bottomGrowth = 0
     }
   }
-  baseLayouts: CircularMapBaseLayouts
+  const topStrip = { left: box.left, right: box.right, top: box.top - topGrowth, bottom: box.top }
+  const bottomStrip = { left: box.left, right: box.right, top: box.bottom, bottom: box.bottom + bottomGrowth }
+  const otherLeaders = blockers.filter((other) => other !== callout).flatMap((other) => other.segments)
+  if (topGrowth > 0 && otherLeaders.some((segment) => segmentIntersectsBox(segment[0], segment[1], topStrip))) topGrowth = 0
+  if (bottomGrowth > 0 && otherLeaders.some((segment) => segmentIntersectsBox(segment[0], segment[1], bottomStrip))) bottomGrowth = 0
+  return { ...box, top: box.top - topGrowth, bottom: box.bottom + bottomGrowth }
 }
 
-type SolvedCalloutsSnapshot = CircularMapLayoutCacheEntry['solvedCallouts']
-
-const circularMapLayoutCache = new BoundedCache<CircularMapLayoutCacheEntry>(4)
+// A cold layout costs about 500 ms of router time, and several seconds on a dense map.
+// Each viewport size is its own key, so the cache holds enough entries to survive a resize drag or a few open constructs.
+const circularMapLayoutCache = new BoundedCache<CircularMapLayoutCacheEntry>(24)
 
 export function PlasmidMap<T extends CircularMapDisplaySettings>({
   mapSize,
@@ -287,8 +236,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   onFeatureEdit,
   onFeatureOpenAsProtein,
   onPrimerEdit,
-  onLeaderAngleStatsChange,
   onLayoutModeChange,
+  onConceptMetricsChange,
+  conceptStageOverride,
+  previewGap = null,
   onRenameRecord,
   onEditMapLabel,
 }: {
@@ -320,8 +271,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   onFeatureEdit: (id: string) => void
   onFeatureOpenAsProtein?: (id: string) => void
   onPrimerEdit?: (primerId: string) => void
-  onLeaderAngleStatsChange?: (stats: LeaderBendAngleStats | null) => void
   onLayoutModeChange?: (mode: MapLayoutMode) => void
+  onConceptMetricsChange?: (snapshot: ConceptRouterMetricsReport | null) => void
+  conceptStageOverride?: CircularMapDebugOptions['conceptStage']
+  previewGap?: number | null
   onRenameRecord?: (name: string) => void
   onEditMapLabel?: (label: string) => void
 }) {
@@ -358,22 +311,23 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     () => parseCircularMapDebugOptions(typeof window === 'undefined' ? '' : window.location.search),
     [],
   )
+  const conceptRuntimeControls = resolveConceptRouterSettings(circularMapDebugOptions, displaySettings.labelRouting.concept)
   const {
-    useWasmRouter,
-    useWasmRouterRender,
+
+
     routerBenchmarkEnabled,
     routerProfileEnabled,
     routerDebugEnabled,
-    routerPackedDebugEnabled,
-    circularRouterAlgorithm,
-    circularRouterCompareEnabled,
-    ellipticOvoidK,
-    softRingFloorEnabled,
   } = circularMapDebugOptions
+  const conceptMaxLeaderTurnDegrees = conceptRuntimeControls.maxTurn
+  const conceptRingRadiusOffsetPx = conceptRuntimeControls.ringOffset
+  const { centerOffsetX: conceptRingCenterOffsetX, centerOffsetY: conceptRingCenterOffsetY,
+    minGap: conceptMinRingGapPx, polarShoulderInsetPercent: conceptPolarShoulderInsetPercent, bendBalance: conceptBendBalance } = conceptRuntimeControls
+  const conceptStage = conceptStageOverride ?? circularMapDebugOptions.conceptStage
   const outsideLabelFontSizePx = displaySettings.circularVisual?.outsideLabelFontSizePx ?? 12
   const enzymeFontWeight = displaySettings.circularVisual?.enzymeFontWeight ?? 500
-  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 800
-  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 600
+  const uniqueEnzymeFontWeight = displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 700
+  const primerFontWeight = displaySettings.circularVisual?.primerFontWeight ?? 500
   const featureInlineFontSizePx = displaySettings.circularVisual?.featureInlineFontSizePx ?? 12
   const featureInlineFontWeight = displaySettings.circularVisual?.featureInlineFontWeight ?? 400
   const circularLabelFontStack = 'system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -461,78 +415,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   const labeledSites = useMemo(() => [...enzymeCalloutSites, ...primerCalloutSites], [enzymeCalloutSites, primerCalloutSites])
   const showEnzymePositions = displaySettings.enzymes.showPositions
   const outsideLabelLeaderGapPx = displaySettings.circularVisual?.outsideLabelLeaderGapPx ?? 6
-  const maxCalloutLabelWidthEstimate = useMemo(() => {
-    let widest = labeledSites.reduce((current, site) => {
-      const label = calloutLabelForSite(site, showEnzymePositions)
-      const fallback = site.match === '__feature_callout__' ? 6.8 : isSgRnaCalloutSite(site) ? 6.2 : site.match.startsWith('__primer_callout__') ? 7 : 6
-      const font =
-        site.match === '__feature_callout__'
-          ? `750 ${outsideLabelFontSizePx + 2}px ${circularLabelFontStack}`
-          : isSgRnaCalloutSite(site)
-            ? sgRnaMapCalloutLabelFont(circularLabelFontStack)
-            : site.match.startsWith('__primer_callout__')
-              ? `${Math.max(400, primerFontWeight)} ${outsideLabelFontSizePx}px ${circularLabelFontStack}`
-              : (() => {
-                  const style = enzymeLabelDisplayStyle(site, enzymePreferences, enzymeCounts)
-                  return `${Math.max(400, style.bold ? uniqueEnzymeFontWeight : enzymeFontWeight)} ${outsideLabelFontSizePx}px ${circularLabelFontStack}`
-                })()
-      const padding = site.match === '__feature_callout__'
-        ? 18
-        : isSgRnaCalloutSite(site)
-          ? 6
-          : (site.match.startsWith('__primer_callout__') ? 12 : 6) + outsideLabelLeaderGapPx
-      const width = site.match === '__feature_callout__' || isSgRnaCalloutSite(site)
-        ? measureTextWidthPx(label, font, fallback)
-        : mapCalloutLabelWidth(label, site.match.startsWith('__primer_callout__') ? 'primer' : 'enzyme', (text) => measureTextWidthPx(text, font, fallback))
-      return Math.max(current, width + padding)
-    }, 0)
-    if (
-      displaySettings.features.labelsVisible &&
-      displaySettings.features.externalLabels &&
-      record.sequence.length <= MAX_SEQUENCE_FOR_OUTER_FEATURE_LABELS
-    ) {
-      widest = annotationFeatures.filter((feature) => !isOrfFeature(feature)).reduce(
-        (current, feature) =>
-          Math.max(
-            current,
-            measureTextWidthPx(
-              featureDisplayName(feature),
-              `750 ${outsideLabelFontSizePx + 2}px ${circularLabelFontStack}`,
-              6.8,
-            ) + 18,
-          ),
-        widest,
-      )
-    }
-    return widest
-  }, [annotationFeatures, displaySettings.features.externalLabels, displaySettings.features.labelsVisible, labeledSites, outsideLabelFontSizePx, outsideLabelLeaderGapPx, record.sequence.length, showEnzymePositions, enzymeCounts, enzymeFontWeight, enzymePreferences, primerFontWeight, uniqueEnzymeFontWeight])
-  const responsiveMapPolicy = useMemo(() => {
-    return resolveCircularMapResponsivePolicy({
-      viewportWidth,
-      viewportHeight,
-      mapSize,
-      algorithm: circularRouterAlgorithm,
-      maxLabelWidth: maxCalloutLabelWidthEstimate,
-      ringGap: displaySettings.labelRouting.ellipticRingGap,
-      configuredSideBudget: displaySettings.labelRouting.ellipticSideBudget ?? undefined,
-      minMapRadiusRatio: displaySettings.labelRouting.minMapRadiusRatio,
-      softRingFloorDiameterRatio: displaySettings.labelRouting.softRingFloorDiameterRatio,
-      autoRingScaleRatio: displaySettings.labelRouting.autoRingScaleRatio ?? 1,
-      softRingFloorEnabled,
-    })
-  }, [
-    circularRouterAlgorithm,
-    displaySettings.labelRouting.ellipticRingGap,
-    displaySettings.labelRouting.ellipticSideBudget,
-    displaySettings.labelRouting.minMapRadiusRatio,
-    displaySettings.labelRouting.softRingFloorDiameterRatio,
-    displaySettings.labelRouting.autoRingScaleRatio,
-    mapSize,
-    maxCalloutLabelWidthEstimate,
-    softRingFloorEnabled,
-    viewportHeight,
-    viewportWidth,
-  ])
+  const responsiveMapPolicy = useMemo(
+    () => circularMapFeaturePolicy(viewportWidth, viewportHeight),
+    [viewportHeight, viewportWidth],
+  )
   const primerCalloutMeta = primerCalloutBundle.meta
   const rulerTrackFeatures = useMemo(
     () => annotationFeatures.filter(isRulerTrackFeature),
@@ -581,7 +467,6 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   const layoutMapSize = Math.max(layoutMapWidth, layoutMapHeight)
   const centerX = layoutMapWidth / 2
   const centerY = layoutMapHeight / 2
-  // Updated after elliptic layout to the maximin ring center among labels (see baseLayouts).
   let drawCenterX = centerX
   let drawCenterY = centerY
   const enzymeOuterOffset = 18
@@ -590,11 +475,6 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   const nominalFeatureTrackGap = 42
   const allowOuterFeatureLabels = displaySettings.features.externalLabels && record.sequence.length <= MAX_SEQUENCE_FOR_OUTER_FEATURE_LABELS
   const prioritizedOuterFeatureBudget = MAX_PRIORITY_OUTER_FEATURE_LABELS
-  const createLabelRouter = useLabelRouterFactory()
-  const routerClientRef = useRef<LabelRouterClient | null>(null)
-  const [workerEnzymeCallouts, setWorkerEnzymeCallouts] = useState<ReturnType<typeof layoutEnzymeCallouts> | null>(null)
-  const [wasmWorkerOverlayAllowedPrev, setWasmWorkerOverlayAllowedPrev] = useState(false)
-  const workerBenchmarkKeyRef = useRef<string>('')
   const labeledSitesSignature = useMemo(
     () => hashString(labeledSites.map((site) => `${site.match}:${site.enzyme.name}:${site.start}:${site.cutTop}:${site.cutBottom}`).join('|')).toString(16),
     [labeledSites],
@@ -615,8 +495,12 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     () =>
       [
         CIRCULAR_ROUTER_CACHE_VERSION,
-        `algo=${circularRouterAlgorithm}`,
-        `ovoidK=${ellipticOvoidK.toFixed(3)}`,
+        `conceptPolarShoulderInsetPercent=${conceptPolarShoulderInsetPercent}`,
+        `conceptBendBalance=${conceptBendBalance}`,
+        `conceptPoleGap=${conceptMinRingGapPx}`,
+        `conceptCenterOffset=${`${conceptRingCenterOffsetX},${conceptRingCenterOffsetY}`}`,
+        `conceptMaxTurn=${conceptMaxLeaderTurnDegrees}`,
+        `conceptRingOffset=${conceptRingRadiusOffsetPx}`,
         `record=${record.id}`,
         `title=${hashString(displayedMapLabel).toString(16)}`,
         `updated=${record.updatedAt}`,
@@ -629,71 +513,34 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
         displaySettings.features.labelsVisible ? 'fl1' : 'fl0',
         displaySettings.features.externalLabels ? 'fe1' : 'fe0',
         displaySettings.enzymes.showPositions ? 'ep1' : 'ep0',
-        displaySettings.labelRouting.minMapRadiusRatio.toFixed(4),
-        `softFloorDiameter=${displaySettings.labelRouting.softRingFloorDiameterRatio.toFixed(4)}`,
-        `autoRingScale=${(displaySettings.labelRouting.autoRingScaleRatio ?? 1).toFixed(4)}`,
-        `curve=${displaySettings.labelRouting.labelCurveShape ?? 'arcs'}`,
-        `ringGap=${displaySettings.labelRouting.ellipticRingGap}`,
-        `sideBudget=${displaySettings.labelRouting.ellipticSideBudget ?? 'auto'}`,
-        `ovalH=${displaySettings.labelRouting.ellipticHorizontalGapPx ?? 'auto'}`,
-        `ovalV=${displaySettings.labelRouting.ellipticVerticalGapPx ?? 'auto'}`,
-        `arcH=${displaySettings.labelRouting.arcHorizontalGapPx ?? 'auto'}`,
-        `arcLink=${displaySettings.labelRouting.arcHalvesLinked ? 1 : 0}`,
-        `arcUpperV=${displaySettings.labelRouting.arcUpperVerticalGapPx ?? 'auto'}`,
-        `arcLowerV=${displaySettings.labelRouting.arcLowerVerticalGapPx ?? 'auto'}`,
-        `arcUpperTip=${displaySettings.labelRouting.arcUpperTipAngleDegrees ?? 'auto'}`,
-        `arcLowerTip=${displaySettings.labelRouting.arcLowerTipAngleDegrees ?? 'auto'}`,
-        `arcCompactOverflow=${displaySettings.labelRouting.arcCompactOverflowLabels ? 1 : 0}`,
-        `resolvedSide=${responsiveMapPolicy.sideBudgetOverride ?? 'none'}`,
-        `labelBand=${maxCalloutLabelWidthEstimate.toFixed(1)}`,
-        `policyMax=${responsiveMapPolicy.maxRadius}`,
-        `raySlide=${displaySettings.labelRouting.ellipticRaySlideEnabled === true ? 1 : 0}`,
-        `rayClear=${(displaySettings.labelRouting.ellipticRaySlideClearancePx ?? 4).toFixed(2)}`,
-        `radImp=${displaySettings.labelRouting.ellipticRadialImplodeEnabled === true ? 1 : 0}`,
-        `radClear=${(displaySettings.labelRouting.ellipticRadialImplodeClearancePx ?? 4).toFixed(2)}`,
-        `radRing=${(displaySettings.labelRouting.ellipticRadialImplodeMinRingDistancePx ?? 24).toFixed(1)}`,
-        `balRing=${displaySettings.labelRouting.ellipticBalanceRing === false ? 0 : 1}`,
         `fs=${displaySettings.circularVisual?.outsideLabelFontSizePx ?? 12}`,
         `leaderGap=${displaySettings.circularVisual?.outsideLabelLeaderGapPx ?? 6}`,
+        `rowGap=${clampCircularVerticalLabelGapPx(displaySettings.circularVisual?.verticalLabelRowGapPx)}`,
         `fwE=${displaySettings.circularVisual?.enzymeFontWeight ?? 500}`,
-        `fwU=${displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 800}`,
-        `fwP=${displaySettings.circularVisual?.primerFontWeight ?? 600}`,
+        `fwU=${displaySettings.circularVisual?.uniqueEnzymeFontWeight ?? 700}`,
+        `fwP=${displaySettings.circularVisual?.primerFontWeight ?? 500}`,
         `ffs=${displaySettings.circularVisual?.featureInlineFontSizePx ?? 12}`,
         `ffw=${displaySettings.circularVisual?.featureInlineFontWeight ?? 400}`,
-        softRingFloorEnabled ? 'srf1' : 'srf0',
+
         labeledSitesSignature,
         renderedFeaturesSignature,
       ].join('|'),
     [
-      circularRouterAlgorithm,
-      ellipticOvoidK,
-      softRingFloorEnabled,
+
+      conceptMaxLeaderTurnDegrees,
+      conceptRingRadiusOffsetPx,
+      conceptRingCenterOffsetX,
+      conceptRingCenterOffsetY,
+      conceptMinRingGapPx,
+      conceptBendBalance,
+      conceptPolarShoulderInsetPercent,
+
       displaySettings.enzymes.showPositions,
       displaySettings.features.externalLabels,
       displaySettings.features.labelsVisible,
-      displaySettings.labelRouting.minMapRadiusRatio,
-      displaySettings.labelRouting.softRingFloorDiameterRatio,
-      displaySettings.labelRouting.autoRingScaleRatio,
-      displaySettings.labelRouting.labelCurveShape,
-      displaySettings.labelRouting.ellipticRingGap,
-      displaySettings.labelRouting.ellipticSideBudget,
-      displaySettings.labelRouting.ellipticHorizontalGapPx,
-      displaySettings.labelRouting.ellipticVerticalGapPx,
-      displaySettings.labelRouting.arcHorizontalGapPx,
-      displaySettings.labelRouting.arcHalvesLinked,
-      displaySettings.labelRouting.arcUpperVerticalGapPx,
-      displaySettings.labelRouting.arcLowerVerticalGapPx,
-      displaySettings.labelRouting.arcUpperTipAngleDegrees,
-      displaySettings.labelRouting.arcLowerTipAngleDegrees,
-      displaySettings.labelRouting.arcCompactOverflowLabels,
-      displaySettings.labelRouting.ellipticRaySlideEnabled,
-      displaySettings.labelRouting.ellipticRaySlideClearancePx,
-      displaySettings.labelRouting.ellipticRadialImplodeEnabled,
-      displaySettings.labelRouting.ellipticRadialImplodeClearancePx,
-      displaySettings.labelRouting.ellipticRadialImplodeMinRingDistancePx,
-      displaySettings.labelRouting.ellipticBalanceRing,
       displaySettings.circularVisual?.outsideLabelFontSizePx,
       displaySettings.circularVisual?.outsideLabelLeaderGapPx,
+      displaySettings.circularVisual?.verticalLabelRowGapPx,
       displaySettings.circularVisual?.enzymeFontWeight,
       displaySettings.circularVisual?.uniqueEnzymeFontWeight,
       displaySettings.circularVisual?.primerFontWeight,
@@ -701,7 +548,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       displaySettings.circularVisual?.featureInlineFontWeight,
       labeledSitesSignature,
       mapSize,
-      maxCalloutLabelWidthEstimate,
+
       record.id,
       displayedMapLabel,
       record.updatedAt,
@@ -710,8 +557,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       viewportWidth,
       record.topology,
       renderedFeaturesSignature,
-      responsiveMapPolicy.maxRadius,
-      responsiveMapPolicy.sideBudgetOverride,
+
     ],
   )
 
@@ -732,41 +578,13 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     setDraggingLabelKey(null)
   }
 
-  type RoutedCalloutSnapshot = {
-    callouts: ReturnType<typeof layoutEnzymeCallouts>
-    candidates: Array<{ info: FeatureRenderInfo; site: RestrictionSite }>
-    violations: string[]
-    baseSiteCount: number
-    packedUsed: boolean
-    strictInvalid: boolean
-    placementFailure?: boolean | null
-    nonBoundsGeometryViolation?: boolean | null
-    overflowMode?: boolean
-    routingQuality?: EnzymeCalloutLayoutResult['routingQuality']
-    mode: MapLayoutMode
-    ringCenterX?: number
-    ringCenterY?: number
-  }
   const [dragStart, setDragStart] = useState<number | null>(null)
   const [dragEnd, setDragEnd] = useState<number | null>(null)
   const liveRange = dragStart !== null && dragEnd !== null ? { start: dragStart, end: dragEnd } : selectedRange
   const enzymeTooltip = useEnzymeHoverTooltip()
   const selectionOffset = record.topology === 'circular' ? 0 : 7
 
-  useEffect(() => {
-    if (!useWasmRouter) {
-      routerClientRef.current?.dispose()
-      routerClientRef.current = null
-      return
-    }
-    if (!routerClientRef.current && createLabelRouter) routerClientRef.current = createLabelRouter()
-    return () => {
-      routerClientRef.current?.dispose()
-      routerClientRef.current = null
-    }
-  }, [useWasmRouter, createLabelRouter])
-
-  function point(position: number, offset = 0, baseRadius = radius) {
+  function point(position: number, offset = 0, baseRadius = renderRadius) {
     return circularMapPolarPoint(position, record.sequence.length, drawCenterX, drawCenterY, baseRadius, offset, record.topology)
   }
 
@@ -774,7 +592,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     return info.end >= info.start ? info.end - info.start : record.sequence.length - info.start + info.end
   }
 
-  function arcForRange(startPosition: number, endPosition: number, offset = 0, baseRadius = radius) {
+  function arcForRange(startPosition: number, endPosition: number, offset = 0, baseRadius = renderRadius) {
     return arcForRangeDirected(startPosition, endPosition, offset, baseRadius, 1)
   }
 
@@ -782,7 +600,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     startPosition: number,
     endPosition: number,
     offset = 0,
-    baseRadius = radius,
+    baseRadius = renderRadius,
     sweepFlag: 0 | 1 = 1,
     explicitSpan?: number,
   ) {
@@ -939,12 +757,23 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       }
       const style = enzymeLabelDisplayStyle(site, enzymePreferences, enzymeCounts)
       const weight = style.bold ? uniqueEnzymeFontWeight : enzymeFontWeight
-      return `${Math.max(400, weight)} ${outsideLabelFontSizePx}px ${circularLabelFontStack}`
+      return `${weight} ${outsideLabelFontSizePx}px ${circularLabelFontStack}`
+    }
+    function circularCalloutPaddingSides(site: RestrictionSite) {
+      if (site.match === '__feature_callout__') return {
+        near: CIRCULAR_FEATURE_NEAR_BADGE_PADDING_PX,
+        far: CIRCULAR_FEATURE_BADGE_PADDING_PX,
+      }
+      if (isSgRnaCalloutSite(site)) return { near: 0, far: 6 }
+      return {
+        near: outsideLabelLeaderGapPx,
+        far: site.match.startsWith('__primer_callout__') ? 12 : CIRCULAR_ENZYME_LABEL_FAR_PADDING_PX,
+      }
     }
     function circularCalloutPaddingLocal(site: RestrictionSite) {
-      if (site.match === '__feature_callout__') return 18
-      if (isSgRnaCalloutSite(site)) return 6
-      return (site.match.startsWith('__primer_callout__') ? 12 : 6) + outsideLabelLeaderGapPx
+      if (site.match === '__feature_callout__') return CIRCULAR_FEATURE_TOTAL_BADGE_PADDING_PX
+      const { near, far } = circularCalloutPaddingSides(site)
+      return near + far
     }
     function circularCalloutTextWidthLocal(site: RestrictionSite, label: string) {
       const fallback = site.match === '__feature_callout__'
@@ -954,9 +783,17 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           : site.match.startsWith('__primer_callout__')
             ? 7
             : 6
-      const measure = (text: string) => measureTextWidthPx(text, circularCalloutFontLocal(site), fallback)
+      const font = circularCalloutFontLocal(site)
+      const measure = (text: string) => measureTextWidthPx(text, font, fallback)
       if (site.match === '__feature_callout__' || isSgRnaCalloutSite(site)) return measure(label)
-      return mapCalloutLabelWidth(label, site.match.startsWith('__primer_callout__') ? 'primer' : 'enzyme', measure)
+      if (site.match.startsWith('__primer_callout__')) return mapCalloutLabelWidth(label, 'primer', measure)
+      return measureCircularEnzymeLabelWidth(
+        label,
+        font,
+        enzymeLabelDisplayStyle(site, enzymePreferences, enzymeCounts).italic,
+        measureTextWidthPx,
+        fallback,
+      )
     }
     return createCircularMapLayoutHelpers({
       record,
@@ -966,27 +803,32 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       featureTrackStart: CIRCULAR_FEATURE_TRACK_START_PX,
       nominalFeatureTrackGap,
       renderedFeatures,
-      orfRenderedFeatures,
       featureInlineFontSizePx,
-      titleTextWidthEstimate,
       displaySettings,
       allowOuterFeatureLabels,
-      circularRouterAlgorithm,
-      circularRouterCompareEnabled,
+
+
+      conceptMinInteriorDegrees: 180 - conceptMaxLeaderTurnDegrees,
+      conceptRingRadiusOffsetPx,
+      conceptRingCenterOffsetX,
+      conceptRingCenterOffsetY,
+      conceptMinRingGapPx,
+      conceptBendBalance,
+      conceptPolarShoulderInsetPercent,
+
       routerProfileEnabled,
-      routerPackedDebugEnabled,
+
       layoutMapSize,
       layoutMapWidth,
       layoutMapHeight,
       enzymeOuterOffset,
-      ellipticOvoidK,
       showEnzymePositions,
       outsideLabelFontSizePx,
       enzymeCalloutSites,
       primerCalloutSites,
       prioritizedOuterFeatureBudget,
-      mapSize,
       circularCalloutPadding: circularCalloutPaddingLocal,
+      circularVerticalLabelGapPx: DEFAULT_CIRCULAR_VERTICAL_LABEL_GAP_PX,
       circularCalloutTextWidth: circularCalloutTextWidthLocal,
       includeViolationDetails: routerDebugEnabled,
       renderedCalloutAnchor: (callout, ringCenter, mapRadius) => {
@@ -1008,10 +850,16 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     allowOuterFeatureLabels,
     centerX,
     centerY,
-    circularRouterAlgorithm,
-    circularRouterCompareEnabled,
+
+    conceptMaxLeaderTurnDegrees,
+    conceptRingRadiusOffsetPx,
+    conceptRingCenterOffsetX,
+    conceptRingCenterOffsetY,
+    conceptMinRingGapPx,
+    conceptBendBalance,
+    conceptPolarShoulderInsetPercent,
+
     displaySettings,
-    ellipticOvoidK,
     circularLabelFontStack,
     enzymeCalloutSites,
     enzymeCounts,
@@ -1022,9 +870,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     layoutMapHeight,
     layoutMapSize,
     layoutMapWidth,
-    mapSize,
     nominalFeatureTrackGap,
-    orfRenderedFeatures,
     outsideLabelFontSizePx,
     outsideLabelLeaderGapPx,
     primerCalloutSites,
@@ -1034,575 +880,43 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     record,
     renderedFeatures,
     responsiveMapPolicy,
-    routerPackedDebugEnabled,
     routerDebugEnabled,
     routerProfileEnabled,
     showEnzymePositions,
     sgRnaCalloutMeta,
-    titleTextWidthEstimate,
     uniqueEnzymeFontWeight,
   ])
 
   const radiusSolve = useMemo(() => {
-    const { featureCalloutPlanAtRadius, routableCombinedCallouts, titleFitsInsideAtRadius } = mapLayoutHelpers
-      function resolveCircularMapRadius(
-        profileClock: RouterClock | null,
-        options: { skipLayoutCache: boolean; skipPersistedCache: boolean; skipSideEffects: boolean },
-      ) {
-        return actionProfileSync('circularMapRadius', 'map', () => {
-        const viewportKey = buildViewportKey(viewportWidth, viewportHeight, mapSize, minLocked)
-        if (!options.skipLayoutCache) {
-          const cachedMapLayout = circularMapLayoutCache.get(circularLayoutKey(radiusCacheKey, viewportKey))
-          if (cachedMapLayout) {
-            return {
-              radius: cachedMapLayout.radius,
-              radiusSearchSnapshot: cachedMapLayout.solvedCallouts,
-              radiusProfile: routerProfileEnabled
-                ? [
-                    {
-                      step: 'radius.layoutCacheHit',
-                      ms: 0,
-                      details: `resolved=${cachedMapLayout.radius}`,
-                    },
-                  ]
-                : [],
-              persistRadius: null,
-              warmRadius: null,
-            }
-          }
-        }
-
-        const isElliptic = circularRouterAlgorithm === 'elliptic'
-        const {
-          hardMinRadius,
-          searchMinRadius,
-          maxRadius,
-          softFloorRadius,
-          softTargetRadius,
-        } = responsiveMapPolicy
-        const jointlyOptimizeArcs =
-          isElliptic && (displaySettings.labelRouting.labelCurveShape ?? 'arcs') === 'arcs'
-        // Start at the readable soft floor. If every finished route in that band is invalid,
-        // bounded recovery below may try smaller radii while preserving feature-track space.
-        const ellipticSearchLow = isElliptic
-          ? Math.max(hardMinRadius, softFloorRadius ?? hardMinRadius)
-          : searchMinRadius
-        const profile: RouterProfileEntry[] = []
-        const evaluated = new Map<
-          string,
-          {
-            feasible: boolean
-            outerFeatureInfos: FeatureRenderInfo[]
-            routed: RoutedCalloutSnapshot
-          }
-        >()
-
-        function evaluate(
-          candidateRadius: number,
-          step: string,
-          optimizationPass: 'coarse' | 'final' = jointlyOptimizeArcs ? 'coarse' : 'final',
-          centerOverride?: { x: number; y: number },
-        ) {
-          const evaluationKey = `${candidateRadius}:${optimizationPass}:${centerOverride ? `${centerOverride.x},${centerOverride.y}` : 'default'}`
-          const cached = evaluated.get(evaluationKey)
-          if (cached) return cached
-          const started = profileClock ? profileClock.now() : 0
-          const featurePlan = featureCalloutPlanAtRadius(candidateRadius)
-          if (isElliptic) titleFitsInsideAtRadius(candidateRadius, featurePlan.layouts)
-          const { outerFeatureInfos } = featurePlan
-          const routed = routableCombinedCallouts(outerFeatureInfos, candidateRadius, { optimizationPass, centerOverride }, profileClock)
-          // Classic/lane: standard layout with no violations.
-          // Elliptic: labels placed with no HORIZONTAL overflow and no leader crossing the ring
-          // (strictInvalid captures both). Vertical overflow is fine — the oval extends up/down and
-          // the SVG scrolls — so we do NOT gate on viewport height. This lets the ring stay large.
-          let feasible =
-            !routed.violations.length && routed.mode === 'standard' && !routed.packedUsed && !routed.strictInvalid
-          if (isElliptic) {
-            feasible =
-              !routed.strictInvalid &&
-              !routed.packedUsed &&
-              routed.callouts.length > 0 &&
-              (!jointlyOptimizeArcs || routed.routingQuality?.fitsViewport === true)
-          }
-          const result = {
-            feasible,
-            outerFeatureInfos,
-            routed,
-          }
-          if (routerDebugEnabled && jointlyOptimizeArcs && !options.skipSideEffects) {
-            console.info('[router][radius-candidate]', JSON.stringify({
-              viewport: [viewportWidth, viewportHeight], radius: candidateRadius, pass: optimizationPass,
-              quality: routed.routingQuality, strictInvalid: routed.strictInvalid,
-              placementFailure: routed.placementFailure,
-              nonBoundsGeometryViolation: routed.nonBoundsGeometryViolation,
-              violations: routed.violations, count: routed.callouts.length,
-              expected: routed.baseSiteCount + routed.candidates.length,
-            }))
-          }
-          evaluated.set(evaluationKey, result)
-          if (routerProfileEnabled) {
-            profile.push({
-              step,
-              ms: elapsedMs(profileClock, started),
-              details: `r=${candidateRadius} pass=${optimizationPass} feasible=${result.feasible ? 1 : 0} outer=${outerFeatureInfos.length} hardMin=${hardMinRadius} searchMin=${searchMinRadius} softTarget=${softTargetRadius} softFloor=${softFloorRadius ?? 'off'} algo=${circularRouterAlgorithm}`,
-            })
-          }
-          return result
-        }
-
-        function evaluatePacked(candidateRadius: number, step: string) {
-          const started = profileClock ? profileClock.now() : 0
-          const { outerFeatureInfos } = featureCalloutPlanAtRadius(candidateRadius)
-          // Elliptic owns oval packing; never swap it for the radial packed columns (those look like
-          // variable-length radial leaders with stacked/overlapping text).
-          const usePackedColumns = circularRouterAlgorithm !== 'elliptic'
-          const routed = routableCombinedCallouts(outerFeatureInfos, candidateRadius, {
-            packedFallback: usePackedColumns,
-          }, profileClock)
-          const result = {
-            feasible: false,
-            outerFeatureInfos,
-            routed: {
-              ...routed,
-              packedUsed: usePackedColumns,
-              mode: (usePackedColumns ? 'packedFallback' : 'standard') as MapLayoutMode,
-              violations: [],
-              strictInvalid: true,
-            },
-          }
-          if (routerProfileEnabled) {
-            profile.push({
-              step,
-              ms: elapsedMs(profileClock, started),
-              details: `r=${candidateRadius} packed=${usePackedColumns ? 1 : 0} algo=${circularRouterAlgorithm} outer=${outerFeatureInfos.length} labels=${routed.callouts.length}`,
-            })
-          }
-          return result
-        }
-
-        function snapRadius(value: number) {
-          return Math.max(hardMinRadius, Math.min(maxRadius, Math.round(value / 12) * 12))
-        }
-
-        // Overflow compact selection must not fall into the costly sub-70% band
-        // (VSV: r=140 is ~30% slower than r=168). Caller-derived; not a selector default.
-        const overflowCompactRadiusFloorRatio = 0.7
-        function overflowMinimumRadius(probes: number[]) {
-          return Math.max(...probes) * overflowCompactRadiusFloorRatio
-        }
-
-        function rankedArcRadiusCandidate(
-          evalResult: ReturnType<typeof evaluate>,
-          candidateRadius: number,
-        ) {
-          return {
-            radius: candidateRadius,
-            overflowMode: evalResult.routed.overflowMode,
-            strictInvalid: evalResult.routed.strictInvalid,
-            routingQuality: evalResult.routed.routingQuality,
-          }
-        }
-
-        /**
-         * Elliptic fallback: probes run largest → smallest, so the first radius with no strict
-         * failure (horizontal fit + clean leaders) still wins. If none is clean, pick globally
-         * among the already-evaluated overflow probes instead of defaulting to max.
-         */
-        function bestEllipticFit(probes: number[], step: string) {
-          const ranked: Array<
-            ReturnType<typeof rankedArcRadiusCandidate> & { evalResult: ReturnType<typeof evaluate> }
-          > = []
-          for (const candidateRadius of probes) {
-            const evalResult = evaluate(candidateRadius, step)
-            ranked.push({
-              ...rankedArcRadiusCandidate(evalResult, candidateRadius),
-              evalResult,
-            })
-            if (!evalResult.routed.strictInvalid && evalResult.routed.callouts.length > 0) {
-              return { evalResult, radius: candidateRadius }
-            }
-          }
-          const best = selectPreferredCircularArcRadius(ranked, {
-            preferredRadius: ellipticSearchLow,
-            minimumOverflowRadius: overflowMinimumRadius(probes),
-          })
-          return {
-            evalResult: best?.evalResult ?? null,
-            radius: best?.radius ?? snapRadius(maxRadius),
-          }
-        }
-
-        let resolvedRadius = hardMinRadius
-        let resolvedEval: ReturnType<typeof evaluate> | null = null
-
-        if (jointlyOptimizeArcs) {
-          const jointProbes = buildRadiusProbeLadder(
-            ellipticSearchLow,
-            snapRadius(maxRadius),
-            24,
-            4,
-          )
-          const jointRanked: Array<
-            ReturnType<typeof rankedArcRadiusCandidate> & { evalResult: ReturnType<typeof evaluate> }
-          > = []
-          for (const candidateRadius of jointProbes) {
-            const evalResult = evaluate(candidateRadius, 'radius.arcJointCandidate')
-            jointRanked.push({
-              ...rankedArcRadiusCandidate(evalResult, candidateRadius),
-              evalResult,
-            })
-          }
-          const bestArc = selectPreferredCircularArcRadius(jointRanked, {
-            preferredRadius: ellipticSearchLow,
-            minimumOverflowRadius: overflowMinimumRadius(jointProbes),
-          })
-          if (bestArc) {
-            resolvedEval = bestArc.evalResult
-            resolvedRadius = bestArc.radius
-          }
-        }
-
-        // Warm hints share the full radius key; a hint from different labels/router settings is unsafe.
-        const warmKey = radiusCacheKey
-        const warmHintRadius = readWarmRadius(warmKey)
-
-        const persistedStandardFeasible = options.skipPersistedCache
-          ? null
-          : readPersistedStandardFeasible(radiusCacheKey)
-        if (persistedStandardFeasible === false) {
-          // Negative cache is a hint, not a final answer: re-check the useful band
-          // (max + searchMin) before giving up on standard layout.
-          const maxR = snapRadius(maxRadius)
-          const maxEval = evaluate(maxR, 'radius.revalidateMax')
-          if (maxEval.feasible) {
-            resolvedEval = maxEval
-            resolvedRadius = maxR
-          } else {
-            const searchR = snapRadius(searchMinRadius)
-            if (searchR !== maxR) {
-              const searchEval = evaluate(searchR, 'radius.revalidateSearchMin')
-              if (searchEval.feasible) {
-                resolvedEval = searchEval
-                resolvedRadius = searchR
-              }
-            }
-          }
-          if (!resolvedEval) {
-            if (isElliptic) {
-              // Elliptic: do not pin max radius — shrinking is what creates viewport room.
-              const probes = buildRadiusProbeLadder(ellipticSearchLow, maxR, 12, 10)
-              const fitted = bestEllipticFit(probes, 'radius.ellipticRevalidateFit')
-              resolvedEval = fitted.evalResult
-              resolvedRadius = fitted.radius
-              if (routerProfileEnabled) {
-                profile.push({
-                  step: 'radius.ellipticInfeasibleFit',
-                  ms: 0,
-                  details: `resolved=${resolvedRadius} max=${maxR} hardMin=${hardMinRadius} softFloor=${softFloorRadius ?? 'off'}`,
-                })
-              }
-            } else {
-              // Standard still impossible — keep the largest ring; packed labels handle overflow.
-              const packedRadius = maxR
-              const packedEval = evaluatePacked(packedRadius, 'radius.packedAtMax')
-              resolvedEval = packedEval
-              resolvedRadius = packedRadius
-              if (routerProfileEnabled) {
-                profile.push({
-                  step: 'radius.standardInfeasibleKeepMax',
-                  ms: 0,
-                  details: `max=${maxR} searchMin=${snapRadius(searchMinRadius)} packed=${packedEval.routed.packedUsed ? 1 : 0}`,
-                })
-              }
-            }
-          } else if (routerProfileEnabled) {
-            profile.push({
-              step: 'radius.revalidateRecovered',
-              ms: 0,
-              details: `resolved=${resolvedRadius} (was cached infeasible)`,
-            })
-          }
-        }
-
-        if (!resolvedEval && !options.skipPersistedCache && readPersistedStandardFeasible(radiusCacheKey) === true) {
-          const cachedRadius = readPersistedRadius(radiusCacheKey)
-          if (cachedRadius !== null) {
-            const clampedCachedRadius = snapRadius(cachedRadius)
-            const cachedEval = evaluate(clampedCachedRadius, 'radius.cacheHit')
-            if (cachedEval.feasible) {
-              resolvedRadius = clampedCachedRadius
-              resolvedEval = cachedEval
-            }
-          }
-        }
-
-        // Prefer largest feasible radius. Probe a short ladder from max down to searchMin
-        // (below searchMin, shrinking mainly compresses ideal-Y without buying column room).
-        // The initial elliptic ladder starts at the soft floor (see ellipticSearchLow).
-        // Do not clamp the high end to a warm hint — a prior tiny warm radius would otherwise
-        // trap the search in the postage-stamp band.
-        if (!resolvedEval) {
-          const ladderLow = isElliptic ? ellipticSearchLow : searchMinRadius
-          const probes = buildRadiusProbeLadder(ladderLow, maxRadius, 12, isElliptic ? 10 : 8)
-          if (routerProfileEnabled) {
-            profile.push({
-              step: 'radius.probeLadder',
-              ms: 0,
-              details: `probes=${probes.join(',')} max=${maxRadius} ladderLow=${ladderLow} searchMin=${searchMinRadius} hardMin=${hardMinRadius} softFloor=${softFloorRadius ?? 'off'} warmHint=${warmHintRadius ?? 'none'}`,
-            })
-          }
-          for (const candidateRadius of probes) {
-            const evalResult = evaluate(candidateRadius, 'radius.ladderStep')
-            if (!evalResult.feasible) continue
-            resolvedEval = evalResult
-            resolvedRadius = candidateRadius
-            break
-          }
-        }
-
-        if (!resolvedEval) {
-          if (isElliptic) {
-            const probes = buildRadiusProbeLadder(ellipticSearchLow, snapRadius(maxRadius), 12, 10)
-            const fitted = bestEllipticFit(probes, 'radius.ellipticFit')
-            resolvedEval = fitted.evalResult
-            resolvedRadius = fitted.radius
-            if (routerProfileEnabled) {
-              profile.push({
-                step: 'radius.ellipticViewportFit',
-                ms: 0,
-                details: `resolved=${resolvedRadius} maxRadius=${maxRadius} hardMin=${hardMinRadius} softFloor=${softFloorRadius ?? 'off'}`,
-              })
-            }
-          } else {
-            resolvedEval = evaluatePacked(snapRadius(maxRadius), 'radius.packedAtMax')
-            resolvedRadius = snapRadius(maxRadius)
-            if (routerProfileEnabled) {
-              profile.push({
-                step: 'radius.standardInfeasible',
-                ms: 0,
-                details: `maxRadius=${maxRadius} searchMin=${searchMinRadius} reason=no-standard-layout-keep-max-packed`,
-              })
-            }
-          }
-        }
-
-        // Grow upward within the band once a feasible radius is found (largest preferred).
-        if (!jointlyOptimizeArcs && resolvedEval?.feasible && resolvedRadius < maxRadius) {
-          for (const candidateRadius of buildRadiusProbeLadder(resolvedRadius, maxRadius, 12, 6)) {
-            if (candidateRadius <= resolvedRadius) continue
-            const evalResult = evaluate(candidateRadius, 'radius.growStep')
-            if (!evalResult.feasible) continue
-            resolvedRadius = candidateRadius
-            resolvedEval = evalResult
-            break
-          }
-          const refineStart = Math.min(maxRadius, resolvedRadius + 9)
-          for (let candidateRadius = refineStart; candidateRadius > resolvedRadius; candidateRadius -= 3) {
-            const evalResult = evaluate(candidateRadius, 'radius.refineStep')
-            if (!evalResult.feasible) continue
-            resolvedRadius = candidateRadius
-            resolvedEval = evalResult
-            break
-          }
-        }
-
-        // Soft floor: prefer a usable ring over a geometrically "valid" postage stamp.
-        //
-        // Warm/persisted hints and packed fallbacks can resolve below it. Keep an already valid
-        // solution if the floor and its alternatives are invalid: this is a preference, not a validity constraint.
-        if (softFloorRadius !== null && resolvedRadius < softFloorRadius) {
-          const floored = Math.min(maxRadius, Math.max(softFloorRadius, snapRadius(softFloorRadius)))
-          let applied = floored
-          let floorEval = evaluate(floored, 'radius.softRingFloor')
-          if (floorEval.routed.strictInvalid) {
-            for (const candidateRadius of buildRadiusProbeLadder(floored, maxRadius, 12, 6)) {
-              if (candidateRadius <= floored) continue
-              const stepEval = evaluate(candidateRadius, 'radius.softRingFloorClimb')
-              if (stepEval.routed.strictInvalid) continue
-              floorEval = stepEval
-              applied = candidateRadius
-              break
-            }
-          }
-          const completeAndValid = (result: ReturnType<typeof evaluate>) =>
-            !result.routed.strictInvalid && !result.routed.packedUsed &&
-            result.routed.callouts.length === result.routed.baseSiteCount + result.routed.candidates.length
-          const keepExisting = Boolean(resolvedEval && completeAndValid(resolvedEval) && !completeAndValid(floorEval))
-          if (!keepExisting) {
-            resolvedEval = floorEval
-            resolvedRadius = applied
-          }
-          if (routerProfileEnabled) {
-            profile.push({
-              step: keepExisting ? 'radius.softRingFloorRetainedValid' : floorEval.routed.strictInvalid ? 'radius.softRingFloorFallback' : 'radius.softRingFloorApplied',
-              ms: 0,
-              details: `floored=${floored} applied=${resolvedRadius} softTarget=${softTargetRadius} maxRadius=${maxRadius} strictInvalid=${floorEval.routed.strictInvalid ? 1 : 0}`,
-            })
-          }
-        }
-
-        if (resolvedEval && jointlyOptimizeArcs) {
-          resolvedEval = evaluate(resolvedRadius, 'radius.arcFinal', 'final')
-          // Coarse scores can differ materially from the actual finished leaders. When the
-          // result is invalid or has a short bend, try a small fixed neighborhood at the
-          // final pass and compare complete, returned-center-validated layouts. All growth
-          // is measured against this one original final result, so it cannot accumulate.
-          if (needsFinalRadiusSearch({
-            radius: resolvedRadius,
-            valid: !resolvedEval.routed.strictInvalid && !resolvedEval.routed.packedUsed,
-            complete: resolvedEval.routed.callouts.length === resolvedEval.routed.baseSiteCount + resolvedEval.routed.candidates.length,
-            quality: resolvedEval.routed.routingQuality,
-          })) {
-            const finalized = [{ radius: resolvedRadius, evalResult: resolvedEval }]
-            for (const delta of [-24, -12, 12, 24]) {
-              const candidateRadius = resolvedRadius + delta
-              if (candidateRadius < ellipticSearchLow || candidateRadius > maxRadius) continue
-              finalized.push({ radius: candidateRadius, evalResult: evaluate(candidateRadius, 'radius.arcFinalAlternative', 'final') })
-            }
-            // If the preferred band produced no complete valid final route, make the soft
-            // radius floor a preference. Preserve its feature-track capacity while sampling
-            // two smaller radii; feature plans and finished geometry are recomputed at each.
-            if (softFloorRadius !== null && !finalized.some(({ evalResult }) =>
-              !evalResult.routed.strictInvalid && !evalResult.routed.packedUsed &&
-              evalResult.routed.callouts.length === evalResult.routed.baseSiteCount + evalResult.routed.candidates.length,
-            )) {
-              const floorLevels = mapLayoutHelpers.featureLevelLimitAt(softFloorRadius)
-              // Keep the same minimum central clearance used to determine whether a
-              // feature track fits, even when the soft floor permits very small rings.
-              let lo = Math.ceil(Math.max(hardMinRadius, CIRCULAR_FEATURE_TRACK_START_PX + 52))
-              let hi = Math.ceil(softFloorRadius)
-              while (lo < hi) {
-                const mid = Math.floor((lo + hi) / 2)
-                if (mapLayoutHelpers.featureLevelLimitAt(mid) >= floorLevels) hi = mid
-                else lo = mid + 1
-              }
-              for (const candidateRadius of planInvalidRadiusRecovery(lo, softFloorRadius, finalized.map((entry) => entry.radius))) {
-                finalized.push({ radius: candidateRadius, evalResult: evaluate(candidateRadius, 'radius.belowSoftFloorRecovery', 'final') })
-              }
-            }
-            const candidates = finalized.map(({ radius, evalResult }) => ({
-              radius,
-              valid: !evalResult.routed.strictInvalid && !evalResult.routed.packedUsed,
-              complete: evalResult.routed.callouts.length === evalResult.routed.baseSiteCount + evalResult.routed.candidates.length,
-              quality: evalResult.routed.routingQuality,
-              evalResult,
-            }))
-            const best = selectFinalCircularRadius(candidates)
-            if (best) {
-              resolvedRadius = best.radius
-              resolvedEval = best.evalResult
-            }
-          }
-        }
-
-        // The preferred diameter is not a hard floor. For a crowded small viewport, try a
-        // bounded set of smaller final routes, keeping the feature-track capacity of the
-        // selected radius. Each trial rebuilds its own feature plan and rendered anchors.
-        if (resolvedEval && jointlyOptimizeArcs && resolvedEval.routed.routingQuality &&
-          (responsiveMapPolicy.shortSide < 780 || resolvedEval.routed.strictInvalid)) {
-          const featureLevels = mapLayoutHelpers.featureLevelLimitAt(resolvedRadius)
-          let lower = Math.ceil(Math.max(hardMinRadius, CIRCULAR_FEATURE_TRACK_START_PX + 52))
-          let upper = Math.ceil(resolvedRadius)
-          while (lower < upper) {
-            const middle = Math.floor((lower + upper) / 2)
-            if (mapLayoutHelpers.featureLevelLimitAt(middle) >= featureLevels) upper = middle
-            else lower = middle + 1
-          }
-          const probes = planCircularDemandRadiusSearch({
-            selectedRadius: resolvedRadius, hardMinRadius, featureReadabilityFloor: lower,
-            demand: resolvedEval.routed.routingQuality,
-          })
-          const candidateFor = (candidateRadius: number, evalResult: ReturnType<typeof evaluate>) => ({
-            radius: candidateRadius,
-            valid: !evalResult.routed.strictInvalid && !evalResult.routed.packedUsed,
-            complete: evalResult.routed.callouts.length === evalResult.routed.baseSiteCount + evalResult.routed.candidates.length,
-            quality: evalResult.routed.routingQuality,
-            evalResult,
-          })
-          const trials = [candidateFor(resolvedRadius, resolvedEval)]
-          for (const candidateRadius of probes) {
-            const candidate = candidateFor(candidateRadius, evaluate(candidateRadius, 'radius.demandFinal', 'final'))
-            trials.push(candidate)
-            if (candidate.valid && candidate.complete && !needsFinalRadiusSearch(candidate)) break
-          }
-          const best = selectFinalCircularRadius(trials)
-          if (best) {
-            resolvedRadius = best.radius
-            resolvedEval = best.evalResult
-          }
-        }
-
-        // A single finished reroute can use whitespace that the router's small, fixed-envelope
-        // center refinement cannot reach. Keep the chosen radius and all label identities, and
-        // compare the fully validated, rendered-anchor scores before keeping the candidate.
-        if (resolvedEval && jointlyOptimizeArcs && displaySettings.labelRouting.ellipticBalanceRing !== false &&
-          titleFitsInsideAtRadius(resolvedRadius) && resolvedEval.feasible &&
-          needsFinalRadiusSearch({
-            radius: resolvedRadius,
-            valid: !resolvedEval.routed.strictInvalid && !resolvedEval.routed.packedUsed,
-            complete: resolvedEval.routed.callouts.length === resolvedEval.routed.baseSiteCount + resolvedEval.routed.candidates.length,
-            quality: resolvedEval.routed.routingQuality,
-          })) {
-          const ringX = resolvedEval.routed.ringCenterX ?? centerX
-          const ringY = resolvedEval.routed.ringCenterY ?? centerY
-          const edge = resolvedRadius + enzymeOuterOffset
-          const bounds = resolvedEval.routed.callouts.reduce((b, callout) => ({
-            left: Math.min(b.left, callout.box.left, callout.anchor.x, callout.elbow.x, callout.connectorEnd.x),
-            right: Math.max(b.right, callout.box.right, callout.anchor.x, callout.elbow.x, callout.connectorEnd.x),
-            top: Math.min(b.top, callout.box.top, callout.anchor.y, callout.elbow.y, callout.connectorEnd.y),
-            bottom: Math.max(b.bottom, callout.box.bottom, callout.anchor.y, callout.elbow.y, callout.connectorEnd.y),
-          }), { left: ringX - edge, right: ringX + edge, top: ringY - edge, bottom: ringY + edge })
-          const proposal = proposeCircularWhitespaceCenter({
-            center: { x: centerX, y: centerY }, radius: resolvedRadius,
-            width: layoutMapWidth, height: layoutMapHeight, bottomReservedPx: 0, bounds,
-          })
-          if (proposal) {
-            const alternative = evaluate(resolvedRadius, 'radius.whitespaceCenter', 'final', proposal)
-            const baselineCandidate = {
-              radius: resolvedRadius, valid: !resolvedEval.routed.strictInvalid && !resolvedEval.routed.packedUsed,
-              complete: resolvedEval.routed.callouts.length === resolvedEval.routed.baseSiteCount + resolvedEval.routed.candidates.length,
-              quality: resolvedEval.routed.routingQuality, evalResult: resolvedEval,
-            }
-            const alternativeCandidate = {
-              radius: resolvedRadius, valid: !alternative.routed.strictInvalid && !alternative.routed.packedUsed &&
-                alternative.routed.violations.length === 0 && alternative.routed.routingQuality?.fitsViewport === true,
-              complete: alternative.routed.callouts.length === baselineCandidate.evalResult.routed.callouts.length &&
-                alternative.routed.callouts.length === alternative.routed.baseSiteCount + alternative.routed.candidates.length,
-              quality: alternative.routed.routingQuality, evalResult: alternative,
-            }
-            resolvedEval = selectFinalCircularRadius([baselineCandidate, alternativeCandidate], 0)?.evalResult ?? resolvedEval
-          }
-        }
-
-        if (routerProfileEnabled) {
-          profile.push({
-            step: 'radius.total',
-            ms: profile.reduce((sum, item) => sum + item.ms, 0),
-            details: `resolved=${resolvedRadius} maxRadius=${maxRadius} hardMin=${hardMinRadius} searchMin=${searchMinRadius} softTarget=${softTargetRadius} softFloor=${softFloorRadius ?? 'off'} warmHint=${warmHintRadius ?? 'none'} standard=${resolvedEval?.feasible ? 1 : 0} packed=${resolvedEval?.routed.packedUsed ? 1 : 0}`,
-          })
-        }
-        const standardFeasible = resolvedEval?.feasible ?? false
-        return {
-          radius: resolvedRadius,
-          radiusSearchSnapshot: resolvedEval
-            ? { cacheKey: radiusCacheKey, radius: resolvedRadius, outerFeatureInfos: resolvedEval.outerFeatureInfos, routed: resolvedEval.routed }
-            : null,
-          radiusProfile: profile,
-          persistRadius: options.skipSideEffects ? null : { cacheKey: radiusCacheKey, radius: resolvedRadius, standardFeasible },
-          warmRadius: options.skipSideEffects ? null : { key: warmKey, radius: resolvedRadius, standardFeasible },
-        }
-        }, `${record.sequence.length} bp`)
-      }
-
-    const solved = resolveCircularMapRadius(null, { skipLayoutCache: false, skipPersistedCache: false, skipSideEffects: false })
+    // Timing is diagnostic output for the router dashboard, so it intentionally samples wall time during layout computation.
+    // eslint-disable-next-line react-hooks/purity
+    const executionStartedAt = performance.now()
+    const scope: CircularMapRadiusSolveScope = {
+      viewportWidth,
+      viewportHeight,
+      mapSize,
+      minLocked,
+      radiusCacheKey,
+      cachedLayout: (key) => circularMapLayoutCache.get(key),
+      hardMinRadius: responsiveMapPolicy.hardMinRadius,
+      mapLayoutHelpers,
+      routerProfileEnabled,
+      layoutMapWidth,
+      layoutMapHeight,
+      sequenceLength: record.sequence.length,
+    }
+    const solved = resolveCircularMapRadius(scope, null)
+    // eslint-disable-next-line react-hooks/purity -- diagnostic timing only
+    const radiusSolveDurationMs = performance.now() - executionStartedAt
     return {
       ...solved,
+      radiusSolveDurationMs,
+      radiusSolveCacheHit: solved.layoutCacheHit === true,
       profile(clock: RouterClock) {
-        return resolveCircularMapRadius(clock, { skipLayoutCache: true, skipPersistedCache: true, skipSideEffects: true })
+        return resolveCircularMapRadius(scope, clock, true)
       },
     }
-  }, [centerX, centerY, circularRouterAlgorithm, displaySettings, layoutMapHeight, layoutMapWidth, mapLayoutHelpers, mapSize, minLocked, radiusCacheKey, record.sequence.length, responsiveMapPolicy, routerDebugEnabled, routerProfileEnabled, viewportHeight, viewportWidth])
-  const radius = radiusSolve.radius
+  }, [layoutMapHeight, layoutMapWidth, mapLayoutHelpers, mapSize, minLocked, radiusCacheKey, record.sequence.length, responsiveMapPolicy.hardMinRadius, routerProfileEnabled, viewportHeight, viewportWidth])
   const radiusSearchSnapshot = radiusSolve.radiusSearchSnapshot
   const {
     featureRadiusAt,
@@ -1625,16 +939,20 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   const rulerBandHalfWidth = rulerTrackFeatures.length > 0 ? 10 : 3
   const rulerInnerEdgeOffset = -rulerBandHalfWidth
   const rulerTickLength = 6
-  // Sit beside the notch, inward of the ring: middle baseline would otherwise bury half a letter in the ruler.
-  const rulerLabelRadius = circularRulerLabelRadius(radius, rulerInnerEdgeOffset, rulerTickLength)
   // Origin mark: start on the outer duplex ring, cross the inner ring, end ~2× a regular tick inward.
   const originNotchLength = 2 * rulerTickLength
   const originNotchOuterOffset = rulerBandHalfWidth
 
+  const priorCommittedRadiusSolve = useRef<typeof radiusSolve | null>(null)
   const layoutBundle = useMemo(() => {
+    // Timing is diagnostic output for the router dashboard, so it intentionally samples wall time during layout computation.
+    // eslint-disable-next-line react-hooks/purity
+    const finalLayoutStartedAt = performance.now()
+    // This prior-commit comparison is diagnostic metadata; the ref is updated in a layout effect after every commit.
+    // eslint-disable-next-line react-hooks/refs
+    const radiusSolveReused = priorCommittedRadiusSolve.current === radiusSolve
+    const radiusSolveDurationMs = radiusSolveReused ? 0 : radiusSolve.radiusSolveDurationMs
     const {
-      calloutLayoutInput,
-      runStrictCircularLayout,
       featureCalloutPlanAtRadius,
       routableCombinedCallouts,
       renderedFeaturesAtRadius,
@@ -1648,8 +966,26 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       ) {
         const profileEntries: RouterProfileEntry[] = []
         const planStarted = profileClock ? profileClock.now() : 0
-        const { layouts, outerFeatureInfos, preferredLabelSegmentIds, gapLabelConnectors } = featureCalloutPlanAtRadius(solvedRadius)
+        const plan = featureCalloutPlanAtRadius(solvedRadius)
+        const { layouts, preferredLabelSegmentIds, gapLabelConnectors } = plan
         const radiusFeatures = renderedFeaturesAtRadius(solvedRadius)
+        const outerFeatureInfos = radiusSearchSnapshot?.conceptFeaturePlanPinned
+          ? radiusSearchSnapshot.outerFeatureInfos : plan.outerFeatureInfos
+        if (radiusSearchSnapshot?.conceptFeaturePlanPinned) {
+          // Keep the outer-label selection that produced the cycle winner;
+          // use the final radius for all interior label and feature geometry.
+          const pinnedSegments = new Map(outerFeatureInfos.map((info) => [info.feature.id, info.segmentId]))
+          for (const info of radiusFeatures) {
+            const pinnedSegment = pinnedSegments.get(info.feature.id)
+            if (pinnedSegment === undefined) continue
+            layouts.delete(info.segmentId)
+            if (info.segmentId !== pinnedSegment) preferredLabelSegmentIds.delete(info.segmentId)
+          }
+          for (const info of outerFeatureInfos) {
+            preferredLabelSegmentIds.add(info.segmentId)
+            gapLabelConnectors.delete(info.feature.id)
+          }
+        }
         if (routerProfileEnabled) {
           profileEntries.push({
             step: 'featureCalloutPlanAtRadius',
@@ -1658,30 +994,15 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           })
         }
 
-        let enzymeCallouts: ReturnType<typeof layoutEnzymeCallouts>
-        let packedModeUsed = false
-        let mode: MapLayoutMode = 'standard'
-        let snapshotRouted: RoutedCalloutSnapshot | null
+        let enzymeCallouts: EnzymeCallout[]
+        let snapshotRouted: SolvedCalloutsSnapshot['routed']
         let outerFeaturesComplete = true
         let featureBodyLevels = new Map<string, number>()
-        const packedDebugEntries: Array<Record<string, unknown>> = []
-        const atMinimumRadius = solvedRadius <= responsiveMapPolicy.hardMinRadius + 0.5
         const solvedSnapshot =
-          radiusSearchSnapshot &&
-          radiusSearchSnapshot.cacheKey === radiusCacheKey &&
+          radiusSearchSnapshot?.cacheKey === radiusCacheKey &&
           radiusSearchSnapshot.radius === solvedRadius
             ? radiusSearchSnapshot
             : null
-        // Packed is allowed whenever standard cannot place the label set — including at max radius.
-        // Elliptic owns its own oval packing; do not replace it with the packed radial fallback.
-        const allowPackedFallback =
-          circularRouterAlgorithm !== 'elliptic' &&
-          (atMinimumRadius || Boolean(solvedSnapshot?.routed.packedUsed) || Boolean(solvedSnapshot?.routed.strictInvalid))
-        const canReuseSolvedSnapshot = Boolean(
-          solvedSnapshot &&
-          !circularRouterCompareEnabled &&
-          (!solvedSnapshot.routed.strictInvalid || solvedSnapshot.routed.packedUsed || !allowPackedFallback),
-        )
 
         if (outerFeatureInfos.length) {
           const outerStarted = profileClock ? profileClock.now() : 0
@@ -1721,18 +1042,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
             solvedSnapshot.outerFeatureInfos.length === placeableOuterFeatureInfos.length &&
             solvedSnapshot.outerFeatureInfos.every((info, index) => info.segmentId === placeableOuterFeatureInfos[index]?.segmentId),
           )
-          const reusedSolvedOuter = Boolean(canReuseSolvedSnapshot && solvedSnapshot && sameOuterFeatureInfos)
-          const routed =
-            reusedSolvedOuter && solvedSnapshot
-              ? solvedSnapshot.routed
-              : routableCombinedCallouts(placeableOuterFeatureInfos, solvedRadius, {
-                  profileEntries: profileClock ? profileEntries : undefined,
-                  packedFallback: allowPackedFallback,
-                  knownStrictInvalid: Boolean(sameOuterFeatureInfos && solvedSnapshot?.routed.strictInvalid && !circularRouterCompareEnabled),
-                  compare: circularRouterCompareEnabled,
-                }, profileClock)
-          packedModeUsed = routed.packedUsed
-          mode = routed.mode
+          const reusedSolvedOuter = Boolean(solvedSnapshot && sameOuterFeatureInfos)
+          const routed = reusedSolvedOuter && solvedSnapshot
+            ? solvedSnapshot.routed
+            : routableCombinedCallouts(placeableOuterFeatureInfos, solvedRadius, profileEntries, profileClock)
           snapshotRouted = routed
           const combinedCallouts = routed.callouts
           const splitCallouts = splitCircularFeatureCallouts(combinedCallouts, routed.baseSiteCount, routed.candidates)
@@ -1751,91 +1064,43 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           }
         } else {
           const directStarted = profileClock ? profileClock.now() : 0
-          const directInput = calloutLayoutInput(labeledSites, solvedRadius, routerPackedDebugEnabled ? packedDebugEntries : undefined)
-          let strictPlacementInvalid: boolean
-          if (canReuseSolvedSnapshot && solvedSnapshot) {
-            enzymeCallouts = solvedSnapshot.routed.callouts
-            packedModeUsed = solvedSnapshot.routed.packedUsed
-            mode = solvedSnapshot.routed.mode
-            snapshotRouted = solvedSnapshot.routed
-          } else {
-            const skipStrictRoute = Boolean(solvedSnapshot?.routed.strictInvalid && allowPackedFallback && !circularRouterCompareEnabled)
-            const directLayout = skipStrictRoute ? null : runStrictCircularLayout(directInput, { compare: circularRouterCompareEnabled }, profileClock)
-            enzymeCallouts = directLayout?.callouts ?? []
-            strictPlacementInvalid =
-              skipStrictRoute ||
-              Boolean(directLayout?.hasPlacementFailure) ||
-              (directLayout?.overflowMode
-                ? hasNonBoundsLayoutViolations(enzymeCallouts, directInput)
-                : collectLayoutViolations(enzymeCallouts, directInput).length > 0)
-            if (strictPlacementInvalid && allowPackedFallback) {
-              enzymeCallouts = enforceAllOrNoneEnzymeCallouts(
-                layoutEnzymeCalloutsPacked(directInput),
-                expectedEnzymeSiteCounts(directInput.sites),
-              ).callouts
-              packedModeUsed = true
-              mode = 'packedFallback'
-              if (routerProfileEnabled) {
-                profileEntries.push({
-                  step: 'featureCalloutLayouts.packedFallbackDirect',
-                  ms: 0,
-                  details: `strictPlacementInvalid=1 packedAtRadius=${Math.round(solvedRadius)} labels=${enzymeCallouts.length}`,
-                })
-              }
-            }
-            if (directLayout?.overflowMode) mode = 'arcOverflow'
-            snapshotRouted = {
-              callouts: enzymeCallouts,
-              candidates: [],
-              violations: [],
-              baseSiteCount: labeledSites.length,
-              packedUsed: packedModeUsed,
-              strictInvalid: strictPlacementInvalid,
-              overflowMode: directLayout?.overflowMode,
-              mode,
-              ringCenterX: packedModeUsed ? undefined : directLayout?.ringCenter?.x,
-              ringCenterY: packedModeUsed ? undefined : directLayout?.ringCenter?.y,
-            }
-          }
+          snapshotRouted = solvedSnapshot?.routed ??
+            routableCombinedCallouts([], solvedRadius, profileEntries, profileClock)
+          enzymeCallouts = snapshotRouted.callouts
           if (routerProfileEnabled) {
             profileEntries.push({
               step: 'featureCalloutLayouts.directEnzymeLayout',
               ms: elapsedMs(profileClock, directStarted),
-              details: `enzymeCallouts=${enzymeCallouts.length} mode=${mode}${canReuseSolvedSnapshot ? ' reusedFromRadius=1' : ''}`,
+              details: `enzymeCallouts=${enzymeCallouts.length} mode=${snapshotRouted.mode}${solvedSnapshot ? ' reusedFromRadius=1' : ''}`,
             })
           }
         }
 
-        if (routerPackedDebugEnabled && mode === 'packedFallback' && packedDebugEntries.length) {
-          console.groupCollapsed(`[router][packed-debug] labels=${packedDebugEntries.length} radius=${Math.round(solvedRadius)} mapSize=${mapSize}`)
-          console.table(packedDebugEntries)
-          console.groupEnd()
+        const layoutSolvedCallouts: SolvedCalloutsSnapshot = {
+          cacheKey: radiusCacheKey,
+          radius: solvedRadius,
+          outerFeatureInfos,
+          routed: snapshotRouted,
         }
 
-        const layoutSolvedCallouts: SolvedCalloutsSnapshot | null = snapshotRouted
-          ? {
-              cacheKey: radiusCacheKey,
-              radius: solvedRadius,
-              outerFeatureInfos,
-              routed: snapshotRouted,
-            }
-          : null
-
-        const ringDx = (snapshotRouted?.ringCenterX ?? centerX) - centerX
-        const ringDy = (snapshotRouted?.ringCenterY ?? centerY) - centerY
-        if (Math.hypot(ringDx, ringDy) > 0.5) {
+        const ringDx = (snapshotRouted.ringCenterX ?? centerX) - centerX
+        const ringDy = (snapshotRouted.ringCenterY ?? centerY) - centerY
+        if (ringDx !== 0 || ringDy !== 0) {
           layouts.forEach((layout, key) => {
             if (layout.kind === 'inner') {
               layouts.set(key, {
                 ...layout,
                 anchor: { x: layout.anchor.x + ringDx, y: layout.anchor.y + ringDy },
                 labelPoint: { x: layout.labelPoint.x + ringDx, y: layout.labelPoint.y + ringDy },
+                leaderEnd: { x: layout.leaderEnd.x + ringDx, y: layout.leaderEnd.y + ringDy },
                 labelPath: translateCircularArcPath(layout.labelPath, ringDx, ringDy),
               })
             }
           })
         }
 
+        const finalConceptMetrics = snapshotRouted.conceptMetrics
+        const radiusSolveSummary = radiusSearchSnapshot?.routed.conceptMetrics?.radiusSolve
         return {
           featureCallouts: layouts,
           featureBodyLevels,
@@ -1843,15 +1108,17 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           gapLabelConnectors,
           enzymeCallouts,
           hasOuterFeatureCallouts: outerFeatureInfos.length > 0,
-          packedModeUsed,
-          mode,
-          routerInvalid: snapshotRouted?.strictInvalid ?? true,
-          routerGeometryViolation: snapshotRouted?.nonBoundsGeometryViolation,
-          routerComplete: outerFeaturesComplete && Boolean(snapshotRouted &&
-            snapshotRouted.callouts.length === snapshotRouted.baseSiteCount + snapshotRouted.candidates.length),
+          mode: snapshotRouted.mode,
+          routerInvalid: snapshotRouted.strictInvalid,
+          routerGeometryViolation: snapshotRouted.nonBoundsGeometryViolation,
+          routerComplete: outerFeaturesComplete &&
+            snapshotRouted.callouts.length === snapshotRouted.baseSiteCount + snapshotRouted.candidates.length,
           profileEntries,
-          ringCenterX: snapshotRouted?.ringCenterX,
-          ringCenterY: snapshotRouted?.ringCenterY,
+          ringCenterX: snapshotRouted.ringCenterX,
+          ringCenterY: snapshotRouted.ringCenterY,
+          conceptMetrics: finalConceptMetrics
+            ? { ...finalConceptMetrics, radiusSolve: radiusSolveSummary ?? finalConceptMetrics.radiusSolve }
+            : undefined,
           solvedCallouts: layoutSolvedCallouts,
         }
       }
@@ -1863,11 +1130,26 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     const cachedEntry = circularMapLayoutCache.get(cacheKey)
     const cachedLayout = cachedEntry?.radius === solvedRadius ? cachedEntry.baseLayouts : null
     if (cachedLayout) {
-      return { baseLayouts: cachedLayout, cachePayload: null as CircularMapLayoutCacheEntry | null, profile }
+      return {
+        baseLayouts: cachedLayout,
+        solvedCallouts: cachedEntry?.solvedCallouts,
+        cachePayload: null as CircularMapLayoutCacheEntry | null,
+        profile,
+        finalLayoutCacheHit: true,
+        execution: {
+          // eslint-disable-next-line react-hooks/purity -- diagnostic timing only
+          durationMs: radiusSolveDurationMs + (performance.now() - finalLayoutStartedAt),
+          scope: 'radius solve + final layout construction' as const,
+          radiusSolveCacheHit: radiusSolve.radiusSolveCacheHit,
+          radiusSolveReused,
+          finalLayoutCacheHit: true,
+        },
+      }
     }
 
     const result = featureCalloutLayouts(null, radiusSearchSnapshot)
-    const { solvedCallouts, ...baseLayouts } = result
+    const { solvedCallouts, ...rawBaseLayouts } = result
+    const baseLayouts = rawBaseLayouts
     const cachePayload: CircularMapLayoutCacheEntry | null = solvedCallouts
       ? {
           radiusCacheKey,
@@ -1877,24 +1159,66 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           baseLayouts,
         }
       : null
-    return { baseLayouts, cachePayload, profile }
-  }, [centerX, centerY, circularRouterAlgorithm, circularRouterCompareEnabled, labeledSites, mapLayoutHelpers, mapSize, minLocked, radiusCacheKey, radiusSearchSnapshot, radiusSolve, routerPackedDebugEnabled, routerProfileEnabled, responsiveMapPolicy.hardMinRadius, viewportHeight, viewportWidth])
+    return {
+      baseLayouts,
+      solvedCallouts,
+      cachePayload,
+      profile,
+      finalLayoutCacheHit: false,
+      execution: {
+        // eslint-disable-next-line react-hooks/purity -- diagnostic timing only
+        durationMs: radiusSolveDurationMs + (performance.now() - finalLayoutStartedAt),
+        scope: 'radius solve + final layout construction' as const,
+        radiusSolveCacheHit: radiusSolve.radiusSolveCacheHit,
+        radiusSolveReused,
+        finalLayoutCacheHit: false,
+      },
+    }
+  }, [centerX, centerY, mapLayoutHelpers, mapSize, minLocked, radiusCacheKey, radiusSearchSnapshot, radiusSolve, routerProfileEnabled, viewportHeight, viewportWidth])
 
-  const baseLayouts = useMemo(() => layoutBundle.baseLayouts, [layoutBundle])
+  const conceptRoute = layoutBundle.solvedCallouts?.routed
+  const conceptMetrics = conceptRoute?.conceptMetrics
+  const selectedConceptStage = conceptMetrics?.stages?.[conceptStage]
+  const previewActive = previewGap !== null
+  const previewAtGap = useMemo(() => previewActive && selectedConceptStage && conceptMetrics
+    ? prepareConceptGapPreview(selectedConceptStage, conceptMetrics.layoutDimensions, conceptMaxLeaderTurnDegrees, conceptMinRingGapPx,
+      CONCEPT_MINIMUM_RING_RADIUS_PX, conceptMetrics.referenceRadiusLocked ? CONCEPT_MINIMUM_RING_RADIUS_PX : undefined)
+    : null, [conceptMaxLeaderTurnDegrees, conceptMetrics, conceptMinRingGapPx, previewActive, selectedConceptStage])
+  const gapPreview = useMemo(() => previewGap !== null && previewAtGap
+    ? { stage: previewAtGap(previewGap), gap: previewGap }
+    : undefined, [previewAtGap, previewGap])
+  const committedRadius = selectedConceptStage?.ringRadius ?? radiusSolve.radius
+  const radius = gapPreview?.stage.ringRadius ?? committedRadius
+  // Sit beside the notch, inward of the ring: middle baseline would otherwise bury half a letter in the ruler.
+  const rulerLabelRadius = circularRulerLabelRadius(radius, rulerInnerEdgeOffset, rulerTickLength)
+  const baseLayouts = useMemo(() => {
+    const base = layoutBundle.baseLayouts
+    return conceptRoute ? applyConceptRouterStageView(base, conceptRoute, conceptStage, gapPreview) : base
+  }, [conceptRoute, conceptStage, gapPreview, layoutBundle.baseLayouts])
+  useLayoutEffect(() => { priorCommittedRadiusSolve.current = radiusSolve }, [radiusSolve])
+  const conceptMetricsComputation = useMemo(() => ({ layoutBundle, conceptStage, gapPreview }), [layoutBundle, conceptStage, gapPreview])
+  useConceptRouterMetricsReporter(
+    conceptMetricsComputation,
+    {
+      metrics: baseLayouts.conceptMetrics ? {
+        ...baseLayouts.conceptMetrics,
+        execution: layoutBundle.execution,
+      } : null,
+      route: baseLayouts.mode,
+      placementFailure: baseLayouts.routerInvalid,
+      callouts: baseLayouts.conceptMetrics?.stages?.[conceptStage]?.callouts.length ?? baseLayouts.enzymeCallouts.length,
+      mapViewport: { width: viewportWidth, height: viewportHeight },
+    },
+    onConceptMetricsChange,
+  )
 
   useLayoutEffect(() => {
     const payload = layoutBundle.cachePayload
     if (payload) circularMapLayoutCache.set(circularLayoutKey(payload.radiusCacheKey, payload.viewportKey), payload)
-    const persist = radiusSolve.persistRadius
-    if (persist) {
-      writePersistedRadius(persist.cacheKey, persist.radius, persist.standardFeasible)
-      const warm = radiusSolve.warmRadius
-      if (warm) writeWarmRadius(warm.key, warm.radius, warm.standardFeasible)
-    }
-  }, [layoutBundle.cachePayload, radiusSolve.persistRadius, radiusSolve.warmRadius])
+  }, [layoutBundle.cachePayload])
 
   useLayoutEffect(() => {
-    if (!routerProfileEnabled && !routerBenchmarkEnabled && !circularRouterCompareEnabled) return
+    if (!routerProfileEnabled && !routerBenchmarkEnabled) return
     const clock = routerPerformanceClock()
     if (routerProfileEnabled) {
       const prioritizeStarted = clock.now()
@@ -1932,7 +1256,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
         {
           step: 'baseLayouts.total',
           ms: elapsedMs(clock, layoutStarted),
-          details: `radius=${Math.round(radius)} outerFeatureCallouts=${layoutResult.hasOuterFeatureCallouts ? 1 : 0}`,
+          details: `radius=${Math.round(committedRadius)} outerFeatureCallouts=${layoutResult.hasOuterFeatureCallouts ? 1 : 0}`,
         },
         {
           step: 'baseLayouts.viewport',
@@ -1941,193 +1265,17 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
         },
       ])
     }
-  }, [circularRouterCompareEnabled, enzymePreferences.priorityOrder, layoutBundle, mapSize, radius, radiusSolve, routerBenchmarkEnabled, routerProfileEnabled, restrictionSites, resolvedEnzymeLabelBudget, viewportHeight, viewportWidth])
-
-  useEffect(() => {
-    if (!useWasmRouter || !useWasmRouterRender || baseLayouts.hasOuterFeatureCallouts || !routerClientRef.current) {
-      workerBenchmarkKeyRef.current = ''
-      return
-    }
-
-    const key = `${record.topology}:${mapSize}:${Math.round(radius)}:${labeledSites.length}:${hashString(labeledSites.map((site) => `${site.match}:${site.enzyme.name}:${site.start}:${site.cutTop}`).join('|'))}`
-    if (workerBenchmarkKeyRef.current === key) return
-    workerBenchmarkKeyRef.current = key
-
-    const { calloutLayoutInput } = mapLayoutHelpers
-    let cancelled = false
-    function buildWorkerRouterInput(sites: RestrictionSite[], mapRadius: number): RouterInput {
-        const input = calloutLayoutInput(sites, mapRadius)
-        const posBp = new Uint32Array(sites.length)
-        const labelWPx = new Float32Array(sites.length)
-        const labelHPx = new Float32Array(sites.length)
-        const kind = new Uint8Array(sites.length)
-        const sideHint = new Int8Array(sites.length)
-        const priority = new Float32Array(sites.length)
-        const groupId = new Uint32Array(sites.length)
-        const flags = new Uint32Array(sites.length)
-
-        sites.forEach((site, index) => {
-          const label = input.labelForSite ? input.labelForSite(site) : site.enzyme.name
-          const textHeight = input.textHeightForSite ? input.textHeightForSite(site) : 12
-          const labelPadding = input.labelPaddingForSite ? input.labelPaddingForSite(site) : 6
-          const labelWidth = input.labelWidthForSite ? input.labelWidthForSite(site, label) : label.length * 6
-          const normalized = site.start / record.sequence.length
-          const isPrimer = site.match.startsWith('__primer_callout__')
-          const isFeatureCallout = site.match === '__feature_callout__'
-          const isEnzymeCallout = !isPrimer && !isFeatureCallout
-          const enzymeCount = enzymeCounts[site.enzyme.name] ?? 0
-          const isUnique = isEnzymeCallout && enzymeCount === 1
-
-          posBp[index] = site.start
-          labelWPx[index] = labelWidth + labelPadding
-          labelHPx[index] = textHeight
-          kind[index] = isFeatureCallout ? ROUTER_KIND.feature : isPrimer ? ROUTER_KIND.primer : ROUTER_KIND.enzyme
-          sideHint[index] = normalized <= 0.5 ? 1 : -1
-          priority[index] = isFeatureCallout ? 0.6 : isPrimer ? 0.8 : 1.0 + (site.enzyme.recognition.length >= 6 ? 0.4 : 0) + Math.max(0, 0.2 - enzymeCount * 0.02)
-          groupId[index] = isEnzymeCallout ? hashString(site.enzyme.name) : hashString(site.match)
-          flags[index] = isUnique ? 1 : 0
-        })
-
-        return {
-          params: {
-            seqLen: record.sequence.length,
-            mapSize: layoutMapSize,
-            center: Math.round((centerX + centerY) / 2),
-            radius: mapRadius,
-            rulerContactOuter: 3,
-            rulerContactInner: -3,
-            featureProtectedRadius: mapRadius + 6,
-            maxLabels: sites.length,
-          },
-          posBp,
-          labelWPx,
-          labelHPx,
-          kind,
-          sideHint,
-          priority,
-          groupId,
-          flags,
-        }
-      }
-
-
-    const profileClock = routerBenchmarkEnabled || routerProfileEnabled ? routerPerformanceClock() : null
-    const buildStarted = profileClock ? profileClock.now() : 0
-    const input = buildWorkerRouterInput(labeledSites, radius)
-    const buildElapsed = elapsedMs(profileClock, buildStarted)
-    const started = profileClock ? profileClock.now() : 0
-    void routerClientRef.current.route(input).then((output) => {
-      if (cancelled) return
-      const convertStarted = profileClock ? profileClock.now() : 0
-      const converted = labeledSites.flatMap((site, index) => {
-        if (!output.placed[index]) return []
-        const anchor = { x: output.anchorX[index] ?? 0, y: output.anchorY[index] ?? 0 }
-        const elbow = { x: output.elbowX[index] ?? 0, y: output.elbowY[index] ?? 0 }
-        const connectorEnd = { x: output.endX[index] ?? 0, y: output.endY[index] ?? 0 }
-        const textAnchor: 'start' | 'end' = connectorEnd.x >= centerX ? 'start' : 'end'
-        const segments: Segment[] = [
-          [anchor, elbow],
-          [elbow, connectorEnd],
-        ]
-        return [{
-          site,
-          index,
-          anchor,
-          elbow,
-          connectorEnd,
-          x: connectorEnd.x,
-          y: connectorEnd.y + 2,
-          label: calloutLabelForSite(site, showEnzymePositions),
-          textAnchor,
-          box: {
-            left: output.boxL[index] ?? connectorEnd.x,
-            top: output.boxT[index] ?? connectorEnd.y,
-            right: output.boxR[index] ?? connectorEnd.x,
-            bottom: output.boxB[index] ?? connectorEnd.y,
-          },
-          segments,
-        }]
-      })
-      if (routerBenchmarkEnabled) {
-        const elapsed = elapsedMs(profileClock, started)
-        console.info(`[router][worker] ${elapsed.toFixed(2)}ms | labels=${converted.length} | dropped=${output.droppedCount}`)
-      }
-      if (routerProfileEnabled) {
-        const convertElapsed = elapsedMs(profileClock, convertStarted)
-        const elapsed = elapsedMs(profileClock, started)
-        logRouterProfile(`worker mapSize=${mapSize} labels=${converted.length}`, [
-          {
-            step: 'worker.buildInput',
-            ms: buildElapsed,
-            details: `labeledSites=${labeledSites.length}`,
-          },
-          {
-            step: 'worker.route+transfer',
-            ms: Math.max(0, elapsed - convertElapsed),
-            details: `dropped=${output.droppedCount}`,
-          },
-          {
-            step: 'worker.convertOutput',
-            ms: convertElapsed,
-          },
-          {
-            step: 'worker.total',
-            ms: elapsed + buildElapsed,
-          },
-        ])
-      }
-      if (useWasmRouterRender) {
-        setWorkerEnzymeCallouts(converted)
-      } else {
-        setWorkerEnzymeCallouts(null)
-      }
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    baseLayouts.hasOuterFeatureCallouts,
-    centerX,
-    centerY,
-    enzymeCounts,
-    labeledSites,
-    layoutMapSize,
-    mapLayoutHelpers,
-    mapSize,
-    radius,
-    record.sequence.length,
-    record.topology,
-    routerBenchmarkEnabled,
-    routerProfileEnabled,
-    showEnzymePositions,
-    useWasmRouter,
-    useWasmRouterRender,
-  ])
+  }, [committedRadius, enzymePreferences.priorityOrder, layoutBundle, mapSize, radiusSolve, routerBenchmarkEnabled, routerProfileEnabled, restrictionSites, resolvedEnzymeLabelBudget, viewportHeight, viewportWidth])
 
   const featureCallouts = baseLayouts.featureCallouts
-  const wasmWorkerOverlayAllowed =
-    useWasmRouter && useWasmRouterRender && !baseLayouts.hasOuterFeatureCallouts
-  if (wasmWorkerOverlayAllowed !== wasmWorkerOverlayAllowedPrev) {
-    setWasmWorkerOverlayAllowedPrev(wasmWorkerOverlayAllowed)
-    if (!wasmWorkerOverlayAllowed) {
-      setWorkerEnzymeCallouts(null)
-    }
-  }
-  const enzymeCallouts =
-    wasmWorkerOverlayAllowed && workerEnzymeCallouts
-      ? workerEnzymeCallouts
-      : baseLayouts.enzymeCallouts
-  const ringDrawCenterX = baseLayouts.ringCenterX ?? centerX
-  const ringDrawCenterY = baseLayouts.ringCenterY ?? centerY
-  drawCenterX = ringDrawCenterX
-  drawCenterY = ringDrawCenterY
-  const packedModeActive = baseLayouts.packedModeUsed
+  const enzymeCallouts = baseLayouts.enzymeCallouts
   const mapLayoutMode = baseLayouts.mode
   useEffect(() => {
     onLayoutModeChange?.(mapLayoutMode)
   }, [mapLayoutMode, onLayoutModeChange])
   const effectiveFeatureLevelLimit = featureLevelLimitAt(radius)
+  // Keep this memoized render projection; React Compiler cannot preserve the existing feature-array ownership.
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const mapRenderedFeatures = useMemo(() => {
     const standard = constrainCircularFeatureLevels(
       renderedFeatures,
@@ -2139,10 +1287,16 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       effectiveFeatureLevelLimit,
       false,
     )
-    return packedModeActive
-      ? [...standard, ...orfs].filter((feature) => featureLevelBand(feature.level) === 0)
-      : [...standard, ...orfs]
-  }, [effectiveFeatureLevelLimit, orfRenderedFeatures, packedModeActive, renderedFeatures])
+    return [...standard, ...orfs]
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- preserve the memoized render projection for these derived collections
+  }, [effectiveFeatureLevelLimit, orfRenderedFeatures, renderedFeatures])
+
+  const renderRadius = radius
+  const ringDrawCenterX = baseLayouts.ringCenterX ?? centerX
+  const ringDrawCenterY = baseLayouts.ringCenterY ?? centerY
+  const renderCanvasCenterX = baseLayouts.conceptMetrics?.center.x ?? centerX
+  drawCenterX = ringDrawCenterX
+  drawCenterY = ringDrawCenterY
   const mapFeatureGapLinks = useMemo(
     () =>
       // Product Vector/Insert highlights: hide exon gap dashes that read like “(in frame with …)” spills.
@@ -2155,10 +1309,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   // (ring size + actual feature rows / inward labels) and never on viewport height, so shrinking
   // the window vertically without changing the ring keeps the name centered.
   const innerContentRadius = (() => {
-    let inner = radius
+    let inner = renderRadius
     for (const feature of mapRenderedFeatures) {
       const band = featureLevelBand(feature.level)
-      inner = Math.min(inner, featureRadiusAt(band, radius) - CIRCULAR_FEATURE_HALF_WIDTH_PX)
+      inner = Math.min(inner, featureRadius(band) - CIRCULAR_FEATURE_HALF_WIDTH_PX)
     }
     featureCallouts.forEach((layout) => {
       if (layout.kind !== 'inner') return
@@ -2172,119 +1326,36 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     innerContentRadius,
     titleWidth: titleTextWidthEstimate,
   })
-  const fittedViewBox = (() => {
-    let left = ringDrawCenterX - (radius + 3)
-    let right = ringDrawCenterX + (radius + 3)
-    let top = ringDrawCenterY - (radius + 3)
-    let bottom = ringDrawCenterY + (radius + 3)
-
-    enzymeCallouts.forEach((callout) => {
-      left = Math.min(left, callout.box.left, callout.anchor.x, callout.elbow.x, callout.connectorEnd.x)
-      right = Math.max(right, callout.box.right, callout.anchor.x, callout.elbow.x, callout.connectorEnd.x)
-      top = Math.min(top, callout.box.top, callout.anchor.y, callout.elbow.y, callout.connectorEnd.y)
+  const canvas = (() => {
+    const bounds = baseLayouts.conceptMetrics?.layoutDimensions
+    let bottom = ringDrawCenterY + renderRadius + CIRCULAR_BACKBONE_HALF_WIDTH_PX
+    const include = (callout: EnzymeCallout) => {
       bottom = Math.max(bottom, callout.box.bottom, callout.anchor.y, callout.elbow.y, callout.connectorEnd.y)
-    })
-
+    }
+    enzymeCallouts.forEach(include)
     featureCallouts.forEach((layout) => {
-      if (layout.kind !== 'outer') return
-      left = Math.min(left, layout.callout.box.left, layout.callout.anchor.x, layout.callout.elbow.x, layout.callout.connectorEnd.x)
-      right = Math.max(right, layout.callout.box.right, layout.callout.anchor.x, layout.callout.elbow.x, layout.callout.connectorEnd.x)
-      top = Math.min(top, layout.callout.box.top, layout.callout.anchor.y, layout.callout.elbow.y, layout.callout.connectorEnd.y)
-      bottom = Math.max(bottom, layout.callout.box.bottom, layout.callout.anchor.y, layout.callout.elbow.y, layout.callout.connectorEnd.y)
+      if (layout.kind === 'outer') include(layout.callout)
     })
-
-    const padding = CIRCULAR_MAP_CONTENT_PADDING_PX
-    left -= padding
-    right += padding
-    top -= padding
-    bottom += padding
-
-    const contentBottom = bottom
-    if (!titleInsideCircle) {
-      left = Math.min(left, centerX - titleTextWidthEstimate / 2 - padding)
-      right = Math.max(right, centerX + titleTextWidthEstimate / 2 + padding)
-      bottom += CIRCULAR_MAP_BELOW_TITLE_HEIGHT_PX
+    bottom += CIRCULAR_MAP_CONTENT_PADDING_PX
+    const heightWithTitle = bottom + (titleInsideCircle ? 0 : CIRCULAR_MAP_BELOW_TITLE_HEIGHT_PX)
+    if (mapLayoutMode === 'arcOverflow' && bounds) {
+      return { width: bounds.width, height: Math.max(bounds.height, Math.ceil(heightWithTitle)), contentBottom: bottom }
     }
-
-    return {
-      left,
-      top,
-      width: right - left,
-      height: bottom - top,
-      contentBottom,
-    }
+    return { width: layoutMapWidth, height: layoutMapHeight, contentBottom: bottom }
   })()
-
-  // Packed columns always expand to content. Elliptic expands when content exceeds the viewport
-  // or shifts beyond a nominal edge; the fitted view remains at least as large as the map canvas.
-  const ellipticContentOverflows =
-    circularRouterAlgorithm === 'elliptic' &&
-    (fittedViewBox.left < -1 ||
-      fittedViewBox.top < -1 ||
-      fittedViewBox.left + fittedViewBox.width > layoutMapWidth + 1 ||
-      fittedViewBox.top + fittedViewBox.height > layoutMapHeight + 1 ||
-      fittedViewBox.width > viewportWidth + 1 ||
-      fittedViewBox.height > viewportHeight + 1)
-  const usePackedContentViewport = mapLayoutMode === 'packedFallback' || ellipticContentOverflows
-  const packedView = (() => {
-    if (!usePackedContentViewport) {
-      return {
-        left: 0,
-        top: 0,
-        width: layoutMapWidth,
-        height: layoutMapHeight,
-        pixelWidth: layoutMapWidth,
-        pixelHeight: layoutMapHeight,
-      }
-    }
-    if (circularRouterAlgorithm === 'elliptic') {
-      return fitCircularContentViewport({
-        contentLeft: fittedViewBox.left,
-        contentTop: fittedViewBox.top,
-        contentWidth: fittedViewBox.width,
-        contentHeight: fittedViewBox.height,
-        layoutWidth: layoutMapWidth,
-        layoutHeight: layoutMapHeight,
-      })
-    }
-    return {
-      left: fittedViewBox.left,
-      top: fittedViewBox.top,
-      width: fittedViewBox.width,
-      height: fittedViewBox.height,
-      pixelWidth: Math.ceil(fittedViewBox.width),
-      pixelHeight: Math.ceil(fittedViewBox.height),
-    }
-  })()
-  const svgPixelWidth = packedView.pixelWidth
-  const svgPixelHeight = packedView.pixelHeight
-  const svgViewBox = `${packedView.left} ${packedView.top} ${packedView.width} ${packedView.height}`
-  // This status describes the validated routing snapshot. Manual placements and worker
-  // overrides have independent geometry and therefore must not inherit that validation.
-  const routerSelectionStatus = manualLabelPoses.size || circularRouterCompareEnabled || (wasmWorkerOverlayAllowed && workerEnzymeCallouts)
+  const svgPixelWidth = canvas.width
+  const svgPixelHeight = canvas.height
+  const svgViewBox = `0 0 ${canvas.width} ${canvas.height}`
+  // This status describes the validated routing snapshot. Manual placements have independent geometry.
+  const routerSelectionStatus = manualLabelPoses.size
     ? 'unverified-override'
     : !baseLayouts.routerComplete
       ? 'incomplete-fallback'
       : baseLayouts.routerInvalid
         ? baseLayouts.routerGeometryViolation === false ? 'placement-fallback' : 'invalid-fallback'
-        : ellipticContentOverflows
+        : mapLayoutMode === 'arcOverflow'
           ? 'valid-overflow'
           : 'valid-fit'
-  useEffect(() => {
-    if (!routerDebugEnabled || circularRouterAlgorithm !== 'elliptic') return
-    console.info('[router][rendered-selection]', JSON.stringify({
-      status: routerSelectionStatus,
-      radius,
-      center: [ringDrawCenterX, ringDrawCenterY],
-      viewport: [viewportWidth, viewportHeight],
-      svg: { width: svgPixelWidth, height: svgPixelHeight, viewBox: svgViewBox },
-      baseCallouts: enzymeCallouts.length,
-      outerFeatures: [...featureCallouts.values()].filter((entry) => entry.kind === 'outer').length,
-    }))
-  }, [routerDebugEnabled, circularRouterAlgorithm, routerSelectionStatus, radius, ringDrawCenterX,
-    ringDrawCenterY, viewportWidth, viewportHeight, svgPixelWidth, svgPixelHeight, svgViewBox,
-    enzymeCallouts, featureCallouts])
-
   useCircularOverflowScroll(mapSvgRef, {
     enabled: mapLayoutMode === 'arcOverflow',
     documentIdentity: record.id,
@@ -2293,8 +1364,8 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   function clientToSvg(clientX: number, clientY: number, svg: SVGSVGElement) {
     const rect = svg.getBoundingClientRect()
     return {
-      x: packedView.left + ((clientX - rect.left) / rect.width) * packedView.width,
-      y: packedView.top + ((clientY - rect.top) / rect.height) * packedView.height,
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
     }
   }
 
@@ -2303,10 +1374,10 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
     const textAnchor: 'start' | 'end' = connectorEnd.x >= ringDrawCenterX ? 'start' : 'end'
     const angle = circularMapAngle(siteStart, record.sequence.length, record.topology)
     const dist = Math.hypot(connectorEnd.x - ringDrawCenterX, connectorEnd.y - ringDrawCenterY)
-    const stub = Math.min(18.6, Math.max(2, dist - radius - 2))
+    const stub = Math.min(18.6, Math.max(2, dist - renderRadius - 2))
     const elbow = {
-      x: ringDrawCenterX + Math.cos(angle) * (radius + stub),
-      y: ringDrawCenterY + Math.sin(angle) * (radius + stub),
+      x: ringDrawCenterX + Math.cos(angle) * (renderRadius + stub),
+      y: ringDrawCenterY + Math.sin(angle) * (renderRadius + stub),
     }
     return { connectorEnd, elbow, x: connectorEnd.x, textAnchor }
   }
@@ -2320,62 +1391,12 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
   const rulerSelectBandPath = circularMapRulerSelectBandPath(
     ringDrawCenterX,
     ringDrawCenterY,
-    radius,
+    renderRadius,
     rulerBandHalfWidth,
     rulerTickLength,
     record.topology,
   )
 
-  const leaderAngleStats = (() => {
-    const leaders = enzymeCallouts.map((callout) => {
-      const poseKey = `${callout.site.enzyme.name}::${callout.site.start}::${callout.index}`
-      const override = manualLabelPoses.get(poseKey)
-      const primerMeta = primerCalloutMeta.get(siteKey(callout.site))
-      const sgRnaMeta = sgRnaCalloutMeta.get(siteKey(callout.site))
-      const anchor = primerMeta
-        ? circularMapPolarPoint(
-            primerMeta.anneal5Prime,
-            record.sequence.length,
-            ringDrawCenterX,
-            ringDrawCenterY,
-            primerMeta.strand === 'forward'
-              ? radius + PRIMER_RULER_OFFSET_PX
-              : radius - PRIMER_RULER_OFFSET_PX,
-            0,
-            record.topology,
-          )
-        : sgRnaMeta
-          ? sgRnaCircularLeaderAnchor(
-              sgRnaMeta,
-              record.sequence.length,
-              ringDrawCenterX,
-              ringDrawCenterY,
-              radius,
-              record.topology,
-            )
-          : callout.anchor
-      return override
-        ? { anchor, elbow: override.elbow, connectorEnd: override.connectorEnd }
-        : { anchor, elbow: callout.elbow, connectorEnd: callout.connectorEnd }
-    })
-    featureCallouts.forEach((layout) => {
-      if (layout.kind === 'outer') leaders.push(layout.callout)
-    })
-    return summarizeLeaderBendAngles(leaders)
-  })()
-  const leaderAngleStatsKey = leaderAngleStats
-    ? `${leaderAngleStats.count}|${leaderAngleStats.min}|${leaderAngleStats.mean}|${leaderAngleStats.max}`
-    : ''
-  const [publishedLeaderAngleStats, setPublishedLeaderAngleStats] = useState(leaderAngleStats)
-  const [publishedLeaderAngleStatsKey, setPublishedLeaderAngleStatsKey] = useState(leaderAngleStatsKey)
-  if (publishedLeaderAngleStatsKey !== leaderAngleStatsKey) {
-    setPublishedLeaderAngleStatsKey(leaderAngleStatsKey)
-    setPublishedLeaderAngleStats(leaderAngleStats)
-  }
-
-  useEffect(() => {
-    onLeaderAngleStatsChange?.(publishedLeaderAngleStats)
-  }, [onLeaderAngleStatsChange, publishedLeaderAngleStats])
 
   return (
     <svg
@@ -2424,8 +1445,8 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       <g>
       {record.topology === 'circular' ? (
         <>
-          <circle cx={ringDrawCenterX} cy={ringDrawCenterY} r={radius + 3} className="map-backbone outer" />
-          <circle cx={ringDrawCenterX} cy={ringDrawCenterY} r={radius - 3} className="map-backbone inner" />
+          <circle cx={ringDrawCenterX} cy={ringDrawCenterY} r={renderRadius + CIRCULAR_BACKBONE_HALF_WIDTH_PX} className="map-backbone outer" />
+          <circle cx={ringDrawCenterX} cy={ringDrawCenterY} r={renderRadius - CIRCULAR_BACKBONE_HALF_WIDTH_PX} className="map-backbone inner" />
         </>
       ) : (
         (() => {
@@ -2440,8 +1461,8 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
             const ey = ringDrawCenterY + Math.sin(endAngle) * r
             return `M ${sx} ${sy} A ${r} ${r} 0 ${largeArc} 1 ${ex} ${ey}`
           }
-          const outerR = radius + 3
-          const innerR = radius - 3
+          const outerR = renderRadius + 3
+          const innerR = renderRadius - 3
           const outerStart = {
             x: ringDrawCenterX + Math.cos(startAngle) * outerR,
             y: ringDrawCenterY + Math.sin(startAngle) * outerR,
@@ -2563,7 +1584,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
         if (featureLevelBand(uncappedRenderLevel) > effectiveFeatureLevelLimit) return null
         const renderInfo =
           uncappedRenderLevel === info.level ? info : { ...info, level: uncappedRenderLevel }
-        const useArcLabel = featureLabelFits(renderInfo)
+        const useArcLabel = !(conceptRoute && innerLabel?.kind === 'outer') && featureLabelFits(renderInfo)
         const renderArrow = featureDrawableArrow(renderInfo)
         const labelColor = contrastTextColor(info.feature.color)
         const orfGlow = orfGlowColor(info.feature)
@@ -2698,11 +1719,12 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               </>
             ) : !isOrf && innerLabel?.kind === 'inner' && baseLayouts.preferredLabelSegmentIds.has(info.segmentId) ? (
               <g className="feature-callout">
-                {innerLabel.withLine && <line x1={innerLabel.anchor.x} y1={innerLabel.anchor.y} x2={innerLabel.labelPoint.x} y2={innerLabel.labelPoint.y} />}
+                {innerLabel.withLine && <line x1={innerLabel.anchor.x} y1={innerLabel.anchor.y} x2={innerLabel.leaderEnd.x} y2={innerLabel.leaderEnd.y} />}
                 {isFeatureNoColor(info.feature.color) && (
                   <path
                     d={innerLabel.labelPath}
                     className="feature-nocolor-label-backdrop-arc"
+                    vectorEffect="non-scaling-stroke"
                     style={{ strokeWidth: featureInlineFontSizePx + 2 }}
                   />
                 )}
@@ -2725,19 +1747,35 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               </g>
             ) : !isOrf && allowOuterFeatureLabels && innerLabel?.kind === 'outer' && baseLayouts.preferredLabelSegmentIds.has(info.segmentId) ? (
               <g className="feature-callout feature-callout-external">
-                <polyline
-                  points={`${innerLabel.callout.anchor.x},${innerLabel.callout.anchor.y} ${innerLabel.callout.elbow.x},${innerLabel.callout.elbow.y} ${innerLabel.callout.connectorEnd.x},${innerLabel.callout.connectorEnd.y}`}
-                />
-                <rect
-                  x={innerLabel.callout.box.left}
-                  y={innerLabel.callout.box.top}
-                  width={innerLabel.callout.box.right - innerLabel.callout.box.left}
-                  height={innerLabel.callout.box.bottom - innerLabel.callout.box.top}
-                  rx="6"
-                  ry="6"
-                />
+                {(() => {
+                  const box = innerLabel.callout.box
+                  const { anchor, elbow } = innerLabel.callout
+                  const paint = featureCalloutPaintJoin(box, elbow, outsideLabelFontSizePx + 2, innerLabel.callout.labelCurveNearInset ?? 0)
+                  const bodyRadius = featureRadius(renderInfo.level) + CIRCULAR_FEATURE_HALF_WIDTH_PX + 1.2
+                  const bodyJoin = featureCalloutBodyJoin({ x: drawCenterX, y: drawCenterY }, anchor, elbow, bodyRadius)
+                  const leaderPoints = conceptLeaderPoints(bodyJoin, elbow, { ...box, top: paint.top, bottom: paint.bottom },
+                        innerLabel.callout.textAnchor === 'start' ? 'right' : 'left')
+                  return (
+                    <>
+                    <polyline points={leaderPoints} />
+                    <rect
+                      x={box.left}
+                      y={paint.top}
+                      width={box.right - box.left}
+                      height={paint.bottom - paint.top}
+                      rx={paint.radius}
+                      ry={paint.radius}
+                    />
+                    </>
+                  )
+                })()}
                 <text
-                  x={(innerLabel.callout.box.left + innerLabel.callout.box.right) / 2}
+                  x={(innerLabel.callout.box.left + innerLabel.callout.box.right) / 2 +
+                    (innerLabel.callout.textAnchor === 'start'
+                      ? (CIRCULAR_FEATURE_NEAR_BADGE_PADDING_PX - CIRCULAR_FEATURE_BADGE_PADDING_PX) / 2
+                      : innerLabel.callout.textAnchor === 'end'
+                        ? (CIRCULAR_FEATURE_BADGE_PADDING_PX - CIRCULAR_FEATURE_NEAR_BADGE_PADDING_PX) / 2
+                        : 0)}
                   y={(innerLabel.callout.box.top + innerLabel.callout.box.bottom) / 2}
                   textAnchor="middle"
                   dominantBaseline="middle"
@@ -2791,7 +1829,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       })}
 
       {[...primerCalloutMeta.entries()].map(([key, meta]) => {
-        const primerRingRadius = meta.strand === 'forward' ? radius + PRIMER_RULER_OFFSET_PX : radius - PRIMER_RULER_OFFSET_PX
+        const primerRingRadius = meta.strand === 'forward' ? renderRadius + PRIMER_RULER_OFFSET_PX : renderRadius - PRIMER_RULER_OFFSET_PX
         const selected = primerIsSelectedOnMap(meta.primerId, selectedPrimerId, selectedPrimerIds)
         const accent = primerMapAccentColor(meta.color, selected)
         return (
@@ -2809,12 +1847,12 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
 
       {sgRnaMapDisplaySegments(
         sgRnaMapSegments,
-        (radius * circularMapSweepRadians(record.topology)) / Math.max(1, record.sequence.length),
+        (renderRadius * circularMapSweepRadians(record.topology)) / Math.max(1, record.sequence.length),
         record.topology === 'linear' ? { minPosition: 0, maxPosition: record.sequence.length } : undefined,
       ).map((segment, index) => {
         const guideId = segment.annotation.guide.id
         const selected = selectedFeatureId === guideId || selectedFeatureIds.includes(guideId)
-        const ringRadius = sgRnaCircularBindingRadius(radius, segment.strand)
+        const ringRadius = sgRnaCircularBindingRadius(renderRadius, segment.strand)
         const arrow = segment.part === 'pam'
           ? sgRnaMapPamArrowSpan(segment, (ringRadius * circularMapSweepRadians(record.topology)) / Math.max(1, record.sequence.length))
           : null
@@ -2845,15 +1883,58 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
         const override = manualLabelPoses.get(poseKey)
         const elbow = override?.elbow ?? callout.elbow
         const connectorEnd = override?.connectorEnd ?? callout.connectorEnd
+        const leaderPoints = (leaderAnchor: Point) => !override
+          ? conceptLeaderPoints(leaderAnchor, elbow, callout.box, callout.textAnchor === 'start' ? 'right' : 'left')
+          : `${leaderAnchor.x},${leaderAnchor.y} ${elbow.x},${elbow.y} ${connectorEnd.x},${connectorEnd.y}`
+        const leaderDx = connectorEnd.x - elbow.x
+        const leaderDy = connectorEnd.y - elbow.y
+        const renderedLabelY = override || !callout.labelCurveCenter
+          ? connectorEnd.y
+          : (callout.box.top + callout.box.bottom) / 2
+            - (callout.labelInkCenterOffsetPx ?? 0)
         const x = override?.x ?? callout.x
         const textAnchor = override?.textAnchor ?? callout.textAnchor
         const primerMeta = primerCalloutMeta.get(siteKey(site))
         const sgRnaMeta = sgRnaCalloutMeta.get(siteKey(site))
-        const renderedLabelX = mapCalloutTextOriginX(
-          x,
-          textAnchor,
-          primerMeta || !sgRnaMeta ? outsideLabelLeaderGapPx : 0,
+        const nativeSmoothRoute = Boolean(callout.labelCurveCenter && !override)
+        const smoothSelectedBadge = nativeSmoothRoute
+        const facingInset = circularLeaderFacingTextInset(
+          callout.labelCurveNearInset ?? 0,
+          leaderDx,
+          leaderDy,
         )
+        const renderedLabelX = nativeSmoothRoute
+          ? textAnchor === 'start'
+            ? callout.box.left + facingInset
+            : textAnchor === 'end'
+              ? callout.box.right - facingInset
+              : (callout.box.left + callout.box.right) / 2
+          : mapCalloutTextOriginX(
+              x,
+              textAnchor,
+              primerMeta || !sgRnaMeta ? outsideLabelLeaderGapPx : 0,
+            )
+        const selectedBadgeNearPadding = CIRCULAR_SELECTED_BADGE_PADDING_PX / CIRCULAR_LEADER_PADDING_REDUCTION
+        const maxPoleAdvance = (callout.labelCurveNearInset ?? 0) + CIRCULAR_POLE_GLYPH_CONTACT_ALLOWANCE_PX
+        const actualPoleAdvance = textAnchor === 'start'
+          ? connectorEnd.x - callout.box.left
+          : textAnchor === 'end'
+            ? callout.box.right - connectorEnd.x
+            : 0
+        const selectedBadgeProgress = maxPoleAdvance > 0
+          ? Math.max(0, Math.min(1, actualPoleAdvance / maxPoleAdvance))
+          : 0
+        const selectedBadgeEdgeGap = selectedBadgeNearPadding - selectedBadgeProgress * (selectedBadgeNearPadding + CIRCULAR_POLE_GLYPH_CONTACT_ALLOWANCE_PX)
+        const selectedBadgeTextX = smoothSelectedBadge
+          ? connectorEnd.x + (textAnchor === 'start' ? 1 : textAnchor === 'end' ? -1 : 0) * selectedBadgeEdgeGap
+          : renderedLabelX
+        const selectedBadgeLeaderY = smoothSelectedBadge ? connectorEnd.y : undefined
+        const compactSelectedFootprint = smoothSelectedBadge && (
+          primerMeta || (!sgRnaMeta && site.match !== '__feature_callout__')
+        )
+          ? callout.box
+          : undefined
+        const selectedLabelX = compactSelectedFootprint ? renderedLabelX : selectedBadgeTextX
 
         function beginManualDrag(event: ReactPointerEvent<SVGGElement>) {
           if (!manualLabelPlacement) return false
@@ -2881,7 +1962,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
             record.sequence.length,
             ringDrawCenterX,
             ringDrawCenterY,
-            radius,
+            renderRadius,
             record.topology,
           )
           return <g
@@ -2891,23 +1972,25 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
             onClick={(event) => { event.stopPropagation(); onSelect(guideId, event.shiftKey || event.ctrlKey || event.metaKey) }}
             onDoubleClick={(event) => { event.stopPropagation(); onFeatureEdit(guideId) }}
           >
-            <polyline points={`${anchor.x},${anchor.y} ${elbow.x},${elbow.y} ${connectorEnd.x},${connectorEnd.y}`} className="sgrna-map-leader" />
+            <polyline points={leaderPoints(anchor)} className="sgrna-map-leader" />
             {selected
               ? <SelectedMapCalloutLabel
                   label={label}
-                  x={x}
-                  y={connectorEnd.y}
+                  x={smoothSelectedBadge ? selectedBadgeTextX : x}
+                  y={renderedLabelY}
                   textAnchor={textAnchor}
                   fontSize={SG_RNA_MAP_LABEL_FONT_SIZE_PX}
                   fontWeight={SG_RNA_MAP_LABEL_FONT_WEIGHT}
+                  leaderFacingPadding={smoothSelectedBadge ? selectedBadgeNearPadding : undefined}
+                  leaderConnectorY={selectedBadgeLeaderY}
                   textClassName="sgrna-map-name"
                 />
-              : <text x={x} y={connectorEnd.y} textAnchor={textAnchor} dominantBaseline="middle" className="sgrna-map-name">{label}</text>}
+              : <text x={renderedLabelX} y={renderedLabelY} textAnchor={textAnchor} dominantBaseline="middle" className="sgrna-map-name">{label}</text>}
           </g>
         }
         if (primerMeta) {
           // Thin annealed line beside the ruler: top/forward outside, bottom/reverse inside.
-          const primerRingRadius = primerMeta.strand === 'forward' ? radius + PRIMER_RULER_OFFSET_PX : radius - PRIMER_RULER_OFFSET_PX
+        const primerRingRadius = primerMeta.strand === 'forward' ? renderRadius + PRIMER_RULER_OFFSET_PX : renderRadius - PRIMER_RULER_OFFSET_PX
           const primerAnchor = point(primerMeta.anneal5Prime, 0, primerRingRadius)
           const selected = primerIsSelectedOnMap(primerMeta.primerId, selectedPrimerId, selectedPrimerIds)
           const accent = primerMapAccentColor(primerMeta.color, selected)
@@ -2934,7 +2017,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               onPointerUp={(event) => event.stopPropagation()}
             >
               <polyline
-                points={`${primerAnchor.x},${primerAnchor.y} ${elbow.x},${elbow.y} ${connectorEnd.x},${connectorEnd.y}`}
+                points={leaderPoints(primerAnchor)}
                 className={!selected && contrastTextColor(primerMeta.color) === '#fff' ? 'primer-dark-color-leader' : undefined}
                 style={{
                   ...primerStroke,
@@ -2944,16 +2027,22 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               {selected ? (
                 <SelectedPrimerMapLabel
                   label={label}
-                  x={renderedLabelX}
-                  y={connectorEnd.y}
+                  x={selectedLabelX}
+                  y={renderedLabelY}
                   textAnchor={textAnchor}
                   fontSize={outsideLabelFontSizePx}
                   fontWeight={primerFontWeight}
+                  leaderFacingPadding={smoothSelectedBadge ? selectedBadgeNearPadding : undefined}
+                  leaderConnectorY={selectedBadgeLeaderY}
+                  leaderConnectorX={compactSelectedFootprint ? connectorEnd.x : undefined}
+                  backgroundBox={compactSelectedFootprint
+                    ? selectedCalloutHighlightBox(callout, enzymeCallouts, featureCallouts, 0, canvas.height)
+                    : undefined}
                 />
               ) : (
                 <text
                   x={renderedLabelX}
-                  y={connectorEnd.y}
+                  y={renderedLabelY}
                   textAnchor={textAnchor}
                   dominantBaseline="alphabetic"
                   dy="0.35em"
@@ -3005,7 +2094,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
             }}
             onPointerUp={(event) => event.stopPropagation()}
           >
-            <polyline points={`${anchor.x},${anchor.y} ${elbow.x},${elbow.y} ${connectorEnd.x},${connectorEnd.y}`} />
+            <polyline points={leaderPoints(anchor)} />
             <g onPointerMove={(event) => {
               const hoveredSite = restrictionSiteFromCalloutClick(event, displayedLabel, site, restrictionSites)
               const svgRect = event.currentTarget.ownerSVGElement?.getBoundingClientRect()
@@ -3017,18 +2106,26 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               <SelectedMapCalloutLabel
                 label={label}
                 mapCalloutKind="enzyme"
-                x={renderedLabelX}
-                y={connectorEnd.y}
+                x={selectedLabelX}
+                y={renderedLabelY}
                 textAnchor={textAnchor}
                 fontSize={outsideLabelFontSizePx}
                 fontWeight={weight}
+                textClassName={enzymeLabelTextClassName(labelStyle)}
+                leaderFacingPadding={smoothSelectedBadge ? selectedBadgeNearPadding : undefined}
+                leaderConnectorY={selectedBadgeLeaderY}
+                leaderConnectorX={compactSelectedFootprint ? connectorEnd.x : undefined}
+                trimFarEdgeToGlyph={Boolean(compactSelectedFootprint)}
+                backgroundBox={compactSelectedFootprint
+                  ? selectedCalloutHighlightBox(callout, enzymeCallouts, featureCallouts, 0, canvas.height)
+                  : undefined}
               />
             ) : (
               <EnzymeCalloutLabelText
                 label={label}
                 mapCalloutKind="enzyme"
                 x={renderedLabelX}
-                y={connectorEnd.y}
+                y={renderedLabelY}
                 textAnchor={textAnchor}
                 labelStyle={labelStyle}
                 fontSize={outsideLabelFontSizePx}
@@ -3059,15 +2156,15 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
           midNorm < record.sequence.length * 0.75
         const labelPathId = `${svgIdScope}-ruler-seg-label-${index}`
         const labelPath = shouldReverseText
-          ? arcForRangeDirected(segment.end, segment.start, 0, radius, 0, span)
-          : arcForRangeDirected(segment.start, segment.end, 0, radius, 1, span)
+          ? arcForRangeDirected(segment.end, segment.start, 0, renderRadius, 0, span)
+          : arcForRangeDirected(segment.start, segment.end, 0, renderRadius, 1, span)
         const arcLengthPx =
-          (span / Math.max(1, record.sequence.length)) * circularMapSweepRadians(record.topology) * radius
+          (span / Math.max(1, record.sequence.length)) * circularMapSweepRadians(record.topology) * renderRadius
         const showLabel = label.length > 0 && arcLengthPx >= label.length * 6.2 + 10
         return (
           <g key={`ruler-${segment.segmentId}`} className="map-ruler-segment-group" pointerEvents="none">
             <path
-              d={arcForRange(segment.start, segment.end, 0, radius)}
+              d={arcForRange(segment.start, segment.end, 0, renderRadius)}
               className="map-ruler-segment"
               style={{ stroke: segment.feature.color }}
             />
@@ -3103,7 +2200,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
               width={callout.box.right - callout.box.left}
               height={callout.box.bottom - callout.box.top}
               fill="none"
-              stroke={mapLayoutMode === 'packedFallback' ? 'var(--vg-danger-border)' : 'var(--vg-success-border)'}
+              stroke="var(--vg-success-border)"
               strokeOpacity="0.55"
               strokeWidth="0.8"
             />
@@ -3114,7 +2211,7 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
                 layout,
               ): layout is {
                 kind: 'outer'
-                callout: ReturnType<typeof layoutEnzymeCallouts>[number]
+                callout: EnzymeCallout
                 renderLevel: number
               } => layout.kind === 'outer',
             )
@@ -3173,9 +2270,9 @@ export function PlasmidMap<T extends CircularMapDisplaySettings>({
       </g>
 
       {(() => {
-        const titleX = titleInsideCircle ? ringDrawCenterX : centerX
-        const titleY = titleInsideCircle ? ringDrawCenterY - 6 : fittedViewBox.contentBottom + 20
-        const subtitleY = titleInsideCircle ? ringDrawCenterY + 16 : fittedViewBox.contentBottom + 40
+        const titleX = titleInsideCircle ? ringDrawCenterX : renderCanvasCenterX
+        const titleY = titleInsideCircle ? ringDrawCenterY - 6 : canvas.contentBottom + 20
+        const subtitleY = titleInsideCircle ? ringDrawCenterY + 16 : canvas.contentBottom + 40
         const editorWidth = Math.max(160, titleTextWidthEstimate + 40)
         return (
           <>

@@ -30,10 +30,6 @@ const displaySettings = {
   features: { labelsVisible: true, externalLabels: true },
   primers: { visible: false },
   labelRouting: {
-    minMapRadiusRatio: 0.34,
-    softRingFloorDiameterRatio: 0.72,
-    ellipticRingGap: 12,
-    ellipticSideBudget: null,
     ellipticHorizontalGapPx: null,
     ellipticVerticalGapPx: null,
     maxEnzymeSiteLabels: 0,

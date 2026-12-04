@@ -1,3 +1,4 @@
+import type { PrimerHybridizationParams } from '../../domain/primerHybridization'
 import {
   buildGelBandPrintHtml,
   buildGelFragmentListText,
@@ -28,6 +29,7 @@ export type AgaroseGelExportControllerOptions = {
   getSourceSvg: () => SVGSVGElement | null
   currentRecordName: string
   lanes: GelLane[]
+  primerHybridization?: PrimerHybridizationParams
   gelPercent: number
   gelMatrix: DnaGelMatrix
   resolveLadder: (ladderId: string) => MwLadder
@@ -234,6 +236,7 @@ function createAgaroseGelExportController(
     options.gelPercent,
     options.gelMatrix,
     options.resolveLadder,
+    options.primerHybridization,
   )
 
   return {
@@ -299,7 +302,7 @@ function createAgaroseGelExportController(
       )
       printAgaroseGelHtmlDocument(
         'DNA gel band data',
-        `<h1>Band data · ${formatGelPercent(options.gelPercent, options.gelMatrix)}% ${formatGelMatrixLabel(options.gelMatrix)}</h1>${buildGelBandPrintHtml(options.lanes, options.resolveLadder)}`,
+        `<h1>Band data · ${formatGelPercent(options.gelPercent, options.gelMatrix)}% ${formatGelMatrixLabel(options.gelMatrix)}</h1>${buildGelBandPrintHtml(options.lanes, options.resolveLadder, options.primerHybridization)}`,
         options.browser,
       )
     },

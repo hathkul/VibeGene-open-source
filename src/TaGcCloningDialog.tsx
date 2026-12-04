@@ -782,8 +782,8 @@ export function TaGcCloningDialog({
   )
 
   const resolvedInsert = useMemo(
-    () => resolveTaGcInsert(insert, selectedMethod),
-    [insert, selectedMethod],
+    () => resolveTaGcInsert(insert, selectedMethod, primerHybridization),
+    [insert, selectedMethod, primerHybridization],
   )
   const resolvedVector = useMemo(
     () => resolveTaGcVector(vector, selectedMethod, commercialRecord),
@@ -831,7 +831,7 @@ export function TaGcCloningDialog({
         commercialId: null,
         customRecord: pair.vector.record,
       }
-      const candidateResolvedInsert = resolveTaGcInsert(candidateInsert, selectedMethod)
+      const candidateResolvedInsert = resolveTaGcInsert(candidateInsert, selectedMethod, primerHybridization)
       const candidateResolvedVector = resolveTaGcVector(candidateVectorConfig, selectedMethod, null)
       const candidateAnalysis = analyzeTaGcAssembly(
         candidateResolvedInsert,
@@ -853,7 +853,7 @@ export function TaGcCloningDialog({
         ).trim(),
       }
     })
-  }, [insert, massExcluded.insert, massExcluded.vector, massMode, massPrimerOptions, massProductNames, massSources.insert, massSources.vector, productName, resolvedVector, selectedMethod])
+  }, [insert, massExcluded.insert, massExcluded.vector, massMode, massPrimerOptions, massProductNames, massSources.insert, massSources.vector, productName, primerHybridization, resolvedVector, selectedMethod])
   const cloneableMassCandidates = useMemo(
     () => massCandidates.filter((candidate) => candidate.analysis.ready && Boolean(candidate.name)),
     [massCandidates],

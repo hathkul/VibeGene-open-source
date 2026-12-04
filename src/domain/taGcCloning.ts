@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from './primerHybridization'
 import {
   defaultConstructProperties,
   methylationForStrain,
@@ -310,6 +311,7 @@ export function taGcPrimerDraftFromPrimer(primer: Primer, fallbackName: string):
 export function resolveTaGcInsert(
   config: TaGcInsertConfig,
   method: TaGcCloningMethod,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
 ): ResolvedTaGcPart {
   const color = taGcInsertColor()
   const empty = (message: string): ResolvedTaGcPart => ({
@@ -397,7 +399,7 @@ export function resolveTaGcInsert(
         : 'Select PCR primers that amplify an insert.',
     )
   }
-  const amplicons = listPcrAmplicons(config.record, config.forwardPrimer, config.reversePrimer)
+  const amplicons = listPcrAmplicons(config.record, config.forwardPrimer, config.reversePrimer, hybridization)
   const selected =
     amplicons.find((entry) => entry.id === config.selectedAmpliconId) ?? amplicons[0] ?? null
   if (!selected) {

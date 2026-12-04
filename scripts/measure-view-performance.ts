@@ -1,3 +1,4 @@
+import { layoutCircularConceptCalloutsStrict } from '../src/domain/circularConceptRouter'
 import { resolveDisplayablePrimerSites } from '../src/domain/primerSequenceLayout'
 import { labPlasmid } from '../src/domain/fixtures'
 import { enzymes, findRestrictionSites } from '../src/domain/enzymes'
@@ -9,8 +10,6 @@ import {
 import { annotateRestrictionSiteMethylation } from '../src/domain/methylation'
 import { findMotifs } from '../src/domain/sequence'
 import {
-  chooseCircularMapRadius,
-  layoutEnzymeCallouts,
   layoutLinearEnzymeCallouts,
   estimateLinearMapHeightForRows,
   linearCutPosition,
@@ -276,22 +275,17 @@ function runScenario(name: string, record: SequenceRecord) {
   )
 
   results.push(
-    bench('chooseCircularMapRadius + layoutEnzymeCallouts', 'map-circular', () => {
+    bench('layoutCircularConceptCalloutsStrict', 'map-circular', () => {
       const center = mapSize / 2
       const outerFeatureOffset = 18
-      const radius = chooseCircularMapRadius({
+      layoutCircularConceptCalloutsStrict({
         sites: mergedSites,
         sequenceLength: record.sequence.length,
         mapSize,
         center,
-        outerFeatureOffset,
-      })
-      layoutEnzymeCallouts({
-        sites: mergedSites,
-        sequenceLength: record.sequence.length,
-        mapSize,
-        center,
-        radius,
+        radius: mapSize / 2,
+        conceptMinRingGapPx: 30,
+        leaderMinInteriorDegrees: 105,
         outerFeatureOffset,
       })
     }, 5, `${mergedSites.length} labels`),

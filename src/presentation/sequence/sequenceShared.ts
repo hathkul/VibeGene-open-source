@@ -1,3 +1,4 @@
+import type { CircularConceptRoutingSettings } from '../../domain/circularConceptRouter'
 import { enzymes, findRestrictionSites } from "../../domain/enzymes"
 import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from "../../domain/primerHybridization"
 import { groupSgRNAFeatures } from "../../domain/sgrna"
@@ -173,50 +174,7 @@ export type DisplaySettings = {
     aminoAcidCodeFormat: 'one-letter' | 'three-letter'
   }
   labelRouting: {
-    minMapRadiusRatio: number
-    /** Preferred minimum ring diameter as a fraction of the circular-map viewport short side. */
-    softRingFloorDiameterRatio: number
-    /** Maximum ring radius relative to the automatic responsive result. */
-    autoRingScaleRatio: number
-    /** Outside-label placement curve used by the elliptic router. */
-    labelCurveShape: 'ellipse' | 'arcs'
-    /** Elliptic: px reserved outside the ring before the side label band (default 56). */
-    ellipticRingGap: number
-    /**
-     * Elliptic: horizontal px reserved for side labels when sizing the ring.
-     * null = auto (max(64, widest label)). 0 = don't reserve a label band (largest ring).
-     */
-    ellipticSideBudget: number | null
-    /** Explicit horizontal ring-to-label-oval gap; null keeps automatic sizing. */
-    ellipticHorizontalGapPx: number | null
-    /** Explicit vertical ring-to-label-oval gap; null keeps automatic sizing. */
-    ellipticVerticalGapPx: number | null
-    /** Two-arcs equatorial ring-to-curve gap; null keeps automatic sizing. */
-    arcHorizontalGapPx: number | null
-    /** Keep the two arc halves' controls synchronized. */
-    arcHalvesLinked: boolean
-    /** Two-arcs minimum upper polar ring-to-tip gap; null keeps automatic sizing. */
-    arcUpperVerticalGapPx: number | null
-    /** Two-arcs minimum lower polar ring-to-tip gap; null keeps automatic sizing. */
-    arcLowerVerticalGapPx: number | null
-    /** Bluntest allowed upper tip; null lets density determine it. */
-    arcUpperTipAngleDegrees: number | null
-    /** Bluntest allowed lower tip; null lets density determine it. */
-    arcLowerTipAngleDegrees: number | null
-    /** In arc overflow, prefer shorter leaders once the minimum bend angle is protected. */
-    arcCompactOverflowLabels: boolean
-    /** Elliptic: slide packed labels horizontally toward their site rays (default true). */
-    ellipticRaySlideEnabled: boolean
-    /** Elliptic: min horizontal gap (px) to the more polar neighbor when ray-sliding (default 4). */
-    ellipticRaySlideClearancePx: number
-    /** Elliptic: pull labels radially toward the ring after ray-slide (default true). */
-    ellipticRadialImplodeEnabled: boolean
-    /** Elliptic: min gap (px) to labels/leaders when imploding radially (default 4). */
-    ellipticRadialImplodeClearancePx: number
-    /** Elliptic: min distance (px) from ring edge to label box when imploding (default 24). */
-    ellipticRadialImplodeMinRingDistancePx: number
-    /** Elliptic: nudge the ring toward the emptiest pocket among outer labels (default true). */
-    ellipticBalanceRing: boolean
+    concept?: Partial<CircularConceptRoutingSettings>
     maxEnzymeSiteLabels: number | null
     maxPrimerSiteLabels: number | null
     showAllPrimers: boolean
@@ -228,6 +186,8 @@ export type DisplaySettings = {
     outsideLabelFontSizePx: number
     /** Horizontal clearance between circular enzyme/primer labels and their leaders. */
     outsideLabelLeaderGapPx: number
+    /** Vertical clearance between circular outside-label rows, in CSS pixels. */
+    verticalLabelRowGapPx: number
     enzymeFontWeight: number
     uniqueEnzymeFontWeight: number
     primerFontWeight: number
@@ -504,27 +464,6 @@ export const defaultDisplaySettings: DisplaySettings = {
     aminoAcidCodeFormat: 'one-letter',
   },
   labelRouting: {
-    minMapRadiusRatio: 0.3,
-    softRingFloorDiameterRatio: 0.5,
-    autoRingScaleRatio: 1,
-    labelCurveShape: 'arcs',
-    ellipticRingGap: 0,
-    ellipticSideBudget: null,
-    ellipticHorizontalGapPx: null,
-    ellipticVerticalGapPx: null,
-    arcHorizontalGapPx: null,
-    arcHalvesLinked: false,
-    arcUpperVerticalGapPx: null,
-    arcLowerVerticalGapPx: null,
-    arcUpperTipAngleDegrees: null,
-    arcLowerTipAngleDegrees: null,
-    arcCompactOverflowLabels: false,
-    ellipticRaySlideEnabled: false,
-    ellipticRaySlideClearancePx: 4,
-    ellipticRadialImplodeEnabled: false,
-    ellipticRadialImplodeClearancePx: 4,
-    ellipticRadialImplodeMinRingDistancePx: 24,
-    ellipticBalanceRing: true,
     maxEnzymeSiteLabels: null,
     maxPrimerSiteLabels: null,
     showAllPrimers: true,
@@ -534,9 +473,10 @@ export const defaultDisplaySettings: DisplaySettings = {
     manualLabelPlacement: false,
     outsideLabelFontSizePx: 12,
     outsideLabelLeaderGapPx: 6,
+    verticalLabelRowGapPx: 2,
     enzymeFontWeight: 500,
-    uniqueEnzymeFontWeight: 800,
-    primerFontWeight: 600,
+    uniqueEnzymeFontWeight: 700,
+    primerFontWeight: 500,
     featureInlineFontSizePx: 12,
     featureInlineFontWeight: 400,
   },

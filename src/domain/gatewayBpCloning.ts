@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams, type PrimerHybridizationParams } from './primerHybridization'
 import {
   defaultConstructProperties,
   methylationForStrain,
@@ -679,7 +680,10 @@ function matchingAttB(
   return sites.find((site) => site.kind === 'B' && site.subtype.replace(/r$/i, '') === base) ?? null
 }
 
-export function resolveGatewayInsert(config: GatewayInsertConfig): ResolvedGatewayInsert {
+export function resolveGatewayInsert(
+  config: GatewayInsertConfig,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
+): ResolvedGatewayInsert {
   if (!config.record) return emptyInsert('Choose an attB insert source.')
 
   if (config.mode === 'direct') {
@@ -725,7 +729,7 @@ export function resolveGatewayInsert(config: GatewayInsertConfig): ResolvedGatew
     )
   }
 
-  const amplicons = listPcrAmplicons(config.record, config.forwardPrimer, config.reversePrimer)
+  const amplicons = listPcrAmplicons(config.record, config.forwardPrimer, config.reversePrimer, hybridization)
   const selected =
     amplicons.find((entry) => entry.id === config.selectedAmpliconId) ?? amplicons[0] ?? null
   if (!selected) {

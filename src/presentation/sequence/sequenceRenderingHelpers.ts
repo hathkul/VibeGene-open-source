@@ -6,12 +6,32 @@ import type { AnnealTemperatureResult } from '../../domain/primerThermodynamics'
 import { enzymeSiteCounts } from '../map/mapPrimitives'
 import type {
   DisplaySettings,
+  PrimerRowPlacement,
   RestrictionSiteList,
   SelectionRange,
 } from './sequenceShared'
 import { inFrameExtensionSegmentId } from './sequenceShared'
 import type { FeatureTranslationExtensionSpan } from '../../domain/geneticCode'
 import type { SequenceFeature, Strand } from '../../domain/types'
+
+export function mapTraceAnnotationBase(
+  base: string,
+  position: number,
+  mapBase: (base: string, position: number) => string,
+) {
+  if (base === '-' || base === '·') return base
+  return mapBase(base, position)
+}
+
+export function alignmentBaseClassName(presentationClassName: string, extra = '') {
+  return ['sequence-base', presentationClassName, extra].filter(Boolean).join(' ')
+}
+
+export function primerStrandLaneHeight(placements: PrimerRowPlacement[]) {
+  if (!placements.length) return 0
+  return placements.reduce((max, placement) => Math.max(max, placement.yOffset + placement.stackHeight), 0)
+}
+
 export function chunkSequence(sequence: string, basesPerRow: number) {
   const rows: string[] = []
   for (let index = 0; index < sequence.length; index += basesPerRow) {

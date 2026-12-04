@@ -71,14 +71,18 @@ import {
   type DisplaySettings,
 } from './sequenceShared'
 import {
+  alignmentBaseClassName,
   assignSequencePaneRowFeatureLanes,
   chunkSequence,
   formatThermoGc,
   formatThermoTemperature,
   isPositionInRange,
+  mapTraceAnnotationBase,
+  primerStrandLaneHeight,
   selectionLength,
   thermoMethodLabel,
 } from './sequenceRenderingHelpers'
+import { createSequenceFeatureLabelBandBuilder } from './sequenceFeatureLabelBandBuilder'
 import {
   estimateSequenceRowHeights,
   planSequenceVirtualWindowTransition,
@@ -733,19 +737,6 @@ export function SequenceRows({
     })
   }, [primerPackingRangeForRow])
 
-  function mapTraceAnnotationBase(
-    base: string,
-    position: number,
-    mapBase: (base: string, position: number) => string,
-  ) {
-    if (base === '-' || base === '·') return base
-    return mapBase(base, position)
-  }
-
-  function alignmentBaseClassName(presentationClassName: string, extra = '') {
-    return ['sequence-base', presentationClassName, extra].filter(Boolean).join(' ')
-  }
-
   const assignPrimerRows = useCallback((
     displays: PrimerFrameDisplay[],
     rowStart: number,
@@ -806,11 +797,6 @@ export function SequenceRows({
     return assignPrimerPlacementLanes(placements, strand, sequenceBaseStepPx, primerLabelFontSizePx)
   }, [mergedPrimerLayoutCoords, primerSpanForRow, primerLabelFontSizePx, rowTrackInsetPx, sequenceBaseStepPx, sequenceFontSizePx, useAlignmentMergedLayout])
 
-  function primerStrandLaneHeight(placements: PrimerRowPlacement[]) {
-    if (!placements.length) return 0
-    return placements.reduce((max, placement) => Math.max(max, placement.yOffset + placement.stackHeight), 0)
-  }
-
   const rowSegments = useMemo(
     () =>
       rows.map((row, rowIndex) => ({
@@ -850,6 +836,11 @@ export function SequenceRows({
     const reverse = sgRnaSegmentsForRow(sgRnaSegments, start, end, 'reverse')
     return [index, { forward, reverse, forwardLanes: sgRnaRowLanes(forward), reverseLanes: sgRnaRowLanes(reverse) }]
   })), [memberAnnotationRange, rowSegments, sgRnaSegments])
+
+  const labelAwareFeatureBands = createSequenceFeatureLabelBandBuilder(
+    displaySettings.features.labelsVisible, horizontalVisibleRange, sequenceBaseStepPx,
+    Math.max(BELOW_FEATURE_LABEL_STACK_STEP_PX, 3 + featureBodyHeightPx + Math.max(BELOW_FEATURE_LABEL_LINE_HEIGHT_PX, featureBodyFontSizePx * 1.1) - featureLaneStepPx),
+  )
 
   const rowFeatureBandHeightByRow = useMemo(
     () =>
@@ -911,7 +902,7 @@ export function SequenceRows({
               )
             : []
           const layout = packSequenceRowFeatureAndReversePrimerPlacements(
-            bandItems,
+            labelAwareFeatureBands(bandItems, rowFeatures, featureToGroupId, layoutStart, rowEnd),
             reversePrimerPlacementsWithPackingRanges(reversePlacements, segment.rowStart, rowEnd),
             featureLaneStepPx,
             displaySettings.features.visible,
@@ -931,6 +922,7 @@ export function SequenceRows({
       primerFrameDisplays,
       primersVisible,
       indexedTranslationCellsByGroup,
+      labelAwareFeatureBands,
       maxFeatureRows,
       memberAnnotationRange,
       rowSegments,
@@ -1698,7 +1690,7 @@ export function SequenceRows({
         })),
     ] : []
     const combinedLayout = packSequenceRowFeatureAndReversePrimerPlacements(
-      bandItems,
+      labelAwareFeatureBands(bandItems, rowFeatures, featureToGroupId, rowStart, rowEnd),
       reversePrimerPlacementsWithPackingRanges(reversePrimerPlacements, packingRowStart, packingRowEnd),
       featureLaneStepPx,
       displaySettings.features.visible,
@@ -1782,12 +1774,10 @@ export function SequenceRows({
       }
     }
 
+    const mergedLayout = useAlignmentMergedLayout ? alignmentMergedLayout : undefined
     const spanPx = (overlapStart: number, overlapEnd: number) => {
-      if (useAlignmentMergedLayout && alignmentMergedLayout) {
-        const span = mergedTemplateSpanPx(alignmentMergedLayout, overlapStart, overlapEnd)
-        if (!span) return null
-        const originLeft = templateIndexLeftPx(alignmentMergedLayout, rowStart)
-        return { left: span.left - originLeft, width: span.width }
+      if (mergedLayout) {
+        return mergedTemplateSpanPx(mergedLayout, overlapStart, overlapEnd)
       }
       return {
         left: (overlapStart - rowStart) * sequenceBaseStepPx,
@@ -1869,7 +1859,8 @@ export function SequenceRows({
     )
 
     const featureIds = new Set(placements.map((placement) => placement.featureId))
-    // Feature-lane coords omit the track inset; primer SVG coords include it.
+    // Aligned labels already use the same inset-inclusive coordinates as the primer SVG.
+    const labelToPrimerInsetPx = mergedLayout ? 0 : rowTrackInsetPx
     const belowLabelSpans = placements
       .filter((placement) => placement.below)
       .map((placement) => {
@@ -1885,8 +1876,8 @@ export function SequenceRows({
           2 +
           placement.belowLevel * BELOW_FEATURE_LABEL_STACK_STEP_PX
         return {
-          left: rowTrackInsetPx + placement.leftPx,
-          right: rowTrackInsetPx + placement.leftPx + placement.maxWidthPx,
+          left: labelToPrimerInsetPx + placement.leftPx,
+          right: labelToPrimerInsetPx + placement.leftPx + placement.maxWidthPx,
           bottom: labelTopPx + Math.max(BELOW_FEATURE_LABEL_LINE_HEIGHT_PX, featureBodyFontSizePx * 1.1),
         }
       })
@@ -2925,18 +2916,23 @@ export function SequenceRows({
     const showLeft = start >= rowStart && start < rowEnd
     const showRight = end > rowStart && end <= rowEnd
     if (!showLeft && !showRight) return null
+    const mergedLayout = useAlignmentMergedLayout ? alignmentMergedLayout : undefined
     return (
       <div className="sequence-feature-hover-brackets" aria-hidden="true">
         {showLeft ? (
           <span
             className="sequence-feature-hover-bracket is-left"
-            style={{ left: rowTrackInsetPx + (start - rowStart) * sequenceBaseStepPx }}
+            style={{ left: mergedLayout
+              ? templateIndexLeftPx(mergedLayout, start)
+              : rowTrackInsetPx + (start - rowStart) * sequenceBaseStepPx }}
           />
         ) : null}
         {showRight ? (
           <span
             className="sequence-feature-hover-bracket is-right"
-            style={{ left: rowTrackInsetPx + (end - rowStart) * sequenceBaseStepPx }}
+            style={{ left: mergedLayout
+              ? templateIndexLeftPx(mergedLayout, end - 1) + sequenceBaseStepPx
+              : rowTrackInsetPx + (end - rowStart) * sequenceBaseStepPx }}
           />
         ) : null}
       </div>

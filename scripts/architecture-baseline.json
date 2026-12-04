@@ -24,19 +24,18 @@
     "src/components/ProteinAlignmentPane.tsx": 1048,
     "src/components/SequenceAlignmentPane.tsx": 1783,
     "src/domain/bridgePcr.ts": 1076,
-    "src/domain/circularEllipticRouter.ts": 2799,
     "src/domain/crossVendorBufferActivity.ts": 1140,
     "src/domain/dnaEnds.ts": 1070,
     "src/domain/gatewayBpCloning.ts": 2653,
     "src/domain/gibsonAssembly.ts": 1835,
     "src/domain/guidescan/guidescan.test.ts": 2122,
-    "src/domain/mapLayout.ts": 2010,
+    "src/domain/mapLayout.ts": 1641,
     "src/domain/restrictionCloning.ts": 2969,
     "src/domain/sequenceLabelRouter.ts": 1105,
     "src/storage/databaseSync.ts": 1188,
     "src/storage/projects.ts": 1701,
     "src/presentation/map/TrackMap.tsx": 1782,
-    "src/presentation/map/PlasmidMap.tsx": 3230,
+    "src/presentation/map/PlasmidMap.tsx": 2315,
     "src/presentation/sequence/SequenceRows.tsx": 3770
   }
 }

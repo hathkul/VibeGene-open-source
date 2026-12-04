@@ -1,3 +1,5 @@
+import { reverseComplement } from '../src/domain/sequence'
+import { defaultPrimerHybridizationParams } from '../src/domain/primerHybridization'
 import { describe, expect, it } from 'vitest'
 import { defaultConstructProperties } from '../src/domain/constructProperties'
 import { designPcrPrimerPair } from '../src/domain/pcr'
@@ -41,6 +43,20 @@ function makeRecord(
 }
 
 describe('taGcCloning', () => {
+  it('uses the active hybridization cutoff for low Tm PCR inserts', () => {
+    const forward = 'AAAAAAAAAT'
+    const reverse = 'ATTTTTTTTA'
+    const record = makeRecord('low Tm', `GGGG${forward}CCCCCCCCCC${reverseComplement(reverse)}GGGG`)
+    const config = {
+      ...defaultTaGcInsertConfig(record),
+      mode: 'pcr' as const,
+      forwardPrimer: { name: 'F', sequence: forward, phosphorylated: false },
+      reversePrimer: { name: 'R', sequence: reverse, phosphorylated: false },
+    }
+    expect(resolveTaGcInsert(config, 'ta').amplicons).toHaveLength(0)
+    expect(resolveTaGcInsert(config, 'ta', { ...defaultPrimerHybridizationParams, minMeltingTemperature: 0 }).amplicons).toHaveLength(1)
+  })
+
   it('assembles a TA product from A-overhang insert and T-vector', () => {
     const insertRec = makeRecord('Insert', 'ACGTACGTACGTACGTA') // A…A
     const vectorRec = makeRecord('Vector', 'AGGGCGAGCTTGCCCTT') // A…T

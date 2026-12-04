@@ -1325,7 +1325,7 @@ export function GatewayCloningDialog({
     [donorSourceOptions],
   )
 
-  const resolvedInsert = useMemo(() => resolveGatewayInsert(insert), [insert])
+  const resolvedInsert = useMemo(() => resolveGatewayInsert(insert, primerHybridization), [insert, primerHybridization])
   const resolvedDonor = useMemo(
     () => resolveGatewayDonor(vector, standardRecord),
     [vector, standardRecord],
@@ -1437,7 +1437,7 @@ export function GatewayCloningDialog({
             }
           }
         }
-        const candidateResolvedInsert = resolveGatewayInsert(candidateInsert)
+        const candidateResolvedInsert = resolveGatewayInsert(candidateInsert, primerHybridization)
         const candidateAnalysis = analyzeGatewayAssembly(candidateResolvedInsert, candidateDonor, 'bp')
         const key = `insert:${insertChoice!.key}|donor:${donorChoice!.key}`
         return {
@@ -1499,7 +1499,7 @@ export function GatewayCloningDialog({
       }
     })
     return { projectedCount, candidates }
-  }, [entries, insert, massExcludedBySlot, massMode, massPrimerOptions, massSourcesBySlot, resolvedDestination, resolvedDonor, selectedMethod])
+  }, [entries, insert, massExcludedBySlot, massMode, massPrimerOptions, massSourcesBySlot, primerHybridization, resolvedDestination, resolvedDonor, selectedMethod])
   const massCandidates = useMemo(() => massBatch.candidates.map((candidate) => ({
     ...candidate,
     name: (

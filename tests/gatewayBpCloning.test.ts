@@ -1,3 +1,4 @@
+import { defaultPrimerHybridizationParams } from '../src/domain/primerHybridization'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
@@ -70,6 +71,20 @@ function loadDonorJson(fileName: string): SequenceRecord {
 }
 
 describe('gatewayBpCloning', () => {
+  it('uses the active hybridization cutoff for low Tm PCR inserts', () => {
+    const forward = 'AAAAAAAAAT'
+    const reverse = 'ATTTTTTTTA'
+    const record = makeRecord(`GGGG${forward}CCCCCCCCCC${reverseComplement(reverse)}GGGG`)
+    const config = {
+      ...defaultGatewayInsertConfig(record),
+      mode: 'pcr' as const,
+      forwardPrimer: { name: 'F', sequence: forward, phosphorylated: false },
+      reversePrimer: { name: 'R', sequence: reverse, phosphorylated: false },
+    }
+    expect(resolveGatewayInsert(config).amplicons).toHaveLength(0)
+    expect(resolveGatewayInsert(config, { ...defaultPrimerHybridizationParams, minMeltingTemperature: 0 }).amplicons).toHaveLength(1)
+  })
+
   it('seeds insert PCR amplify range from an opening selection', () => {
     const template = makeRecord(uniqueGene(400), 'ORF.dna')
     const selectedRange = normalizeGatewayAmplifyRange(template, { start: 10, end: 210 })

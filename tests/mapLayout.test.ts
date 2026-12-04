@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
-  calloutLeaderLength,
-  chooseCircularMapRadius,
   collectLayoutViolations,
+  hasNonAcuteBend,
   assertLinearLayoutValid,
   collectLinearLayoutViolations,
   computeLinearTrackLayout,
   estimateLinearMapHeightForRows,
   fitLinearMapViewBox,
-  layoutEnzymeCallouts,
-  layoutEnzymeCalloutsPacked,
   layoutLinearEnzymeCallouts,
   linearCalloutLadderHeightAboveStrand,
   linearCalloutLadderRowGap,
@@ -20,7 +17,6 @@ import {
   linearSweepRowTransitionAllowed,
   segmentIntersectsBox,
   type EnzymeCallout,
-  type EnzymeCalloutLayoutInput,
   type LinearEnzymeCalloutLayoutInput,
 } from '../src/domain/mapLayout'
 import type { RestrictionSite } from '../src/domain/types'
@@ -67,103 +63,7 @@ function siteAtCut(name: string, start: number, cutTop: number): RestrictionSite
   }
 }
 
-function inputFor(starts: number[], sequenceLength = 900): EnzymeCalloutLayoutInput {
-  const mapSize = 900
-  const center = mapSize / 2
-  const outerFeatureOffset = 18
-  const radiusInput = {
-    sites: starts.map((start, index) => site(`E${index + 1}`, start)),
-    sequenceLength,
-    mapSize,
-    center,
-    outerFeatureOffset,
-  }
-  return {
-    sites: radiusInput.sites,
-    sequenceLength,
-    mapSize,
-    center,
-    radius: chooseCircularMapRadius(radiusInput),
-    outerFeatureOffset,
-  }
-}
-
-function expectValidLayout(input: EnzymeCalloutLayoutInput) {
-  const callouts = layoutEnzymeCallouts(input)
-  expect(callouts).toHaveLength(input.sites.length)
-  expect(collectLayoutViolations(callouts, input)).toEqual([])
-  callouts.forEach((callout) => {
-    expect(calloutLeaderLength(callout)).toBeGreaterThanOrEqual(15.5 * 3 - 0.001)
-  })
-}
-
-describe('enzyme callout layout', () => {
-  it('keeps dense top-right and top-left cloning-site labels inside bounds without intersections', () => {
-    expectValidLayout(inputFor([1, 7, 30, 36, 43, 49, 55, 852, 858, 864, 870, 876, 882]))
-  })
-
-  it('routes labels in all four quarters without line, label, or feature-ring intersections', () => {
-    expectValidLayout(inputFor([20, 60, 120, 190, 260, 330, 420, 490, 570, 650, 735, 810, 870]))
-  })
-
-  it('handles many same-quarter labels by using horizontal and radial candidates before clipping', () => {
-    expectValidLayout(inputFor([5, 11, 17, 23, 29, 35, 41, 47, 53, 59, 65, 71]))
-  })
-
-  it('places upper-right labels from the 3h side toward 12h without forcing a global outer row', () => {
-    const input = inputFor([55, 49, 43, 36, 30, 7, 1])
-    const callouts = layoutEnzymeCallouts(input)
-
-    expect(collectLayoutViolations(callouts, input)).toEqual([])
-    for (let index = 1; index < callouts.length; index += 1) {
-      expect(callouts[index].connectorEnd.y).toBeLessThan(callouts[index - 1].connectorEnd.y)
-      expect(callouts[index].connectorEnd.x).toBeLessThanOrEqual(callouts[index - 1].connectorEnd.x)
-    }
-    expect(calloutLeaderLength(callouts[0])).toBeLessThan(calloutLeaderLength(callouts[callouts.length - 1]))
-  })
-
-  it('keeps isolated labels above the minimum total leader length while maximizing radius', () => {
-    const input = inputFor([225])
-    const [callout] = layoutEnzymeCallouts(input)
-
-    expect(collectLayoutViolations([callout], input)).toEqual([])
-    expect(callout.segments[0]).toBeDefined()
-    expect(calloutLeaderLength(callout)).toBeGreaterThanOrEqual(15.5 * 3 - 0.001)
-    expect(input.radius).toBeGreaterThan(300)
-  })
-
-  it('chooses the largest radius that keeps enzyme labels visible', () => {
-    const input = inputFor([1, 7, 30, 36, 43, 49, 55, 852, 858, 864, 870, 876, 882])
-    const largerInput = { ...input, radius: input.radius + 3 }
-
-    expect(input.radius).toBeGreaterThan(173)
-    expect(collectLayoutViolations(layoutEnzymeCallouts(input), input)).toEqual([])
-    expect(collectLayoutViolations(layoutEnzymeCallouts(largerInput), largerInput).length).toBeGreaterThan(0)
-  })
-
-  it('accounts for larger external feature label boxes alongside enzyme labels', () => {
-    const enzymeSites = [10, 18, 26, 226, 234, 242].map((start, index) => site(`E${index + 1}`, start))
-    const featureSites = [34, 218].map((start, index) => ({ ...site(`Feature label ${index + 1}`, start), match: '__feature_callout__' }))
-    const radiusInput = {
-      sites: [...enzymeSites, ...featureSites],
-      sequenceLength: 900,
-      mapSize: 900,
-      center: 450,
-      outerFeatureOffset: 18,
-      labelForSite: (restrictionSite: RestrictionSite) =>
-        restrictionSite.match === '__feature_callout__' ? restrictionSite.enzyme.name : `${restrictionSite.enzyme.name} (${restrictionSite.start + 1})`,
-      textHeightForSite: (restrictionSite: RestrictionSite) => (restrictionSite.match === '__feature_callout__' ? 24 : 12),
-      textWidthForSite: (restrictionSite: RestrictionSite) => (restrictionSite.match === '__feature_callout__' ? 6.8 : 6),
-      labelPaddingForSite: (restrictionSite: RestrictionSite) => (restrictionSite.match === '__feature_callout__' ? 18 : 6),
-    }
-    const input = {
-      ...radiusInput,
-      radius: chooseCircularMapRadius(radiusInput),
-    }
-
-    expect(collectLayoutViolations(layoutEnzymeCallouts(input), input)).toEqual([])
-  })
-
+describe('linear enzyme callout layout', () => {
   it('routes linear-map enzyme labels without collisions or protected-band intersections', () => {
     const trackLeft = 16
     const trackRight = 884
@@ -976,56 +876,6 @@ describe('enzyme callout layout', () => {
     })
   })
 
-  it('keeps packed leaders close to each site polar projection', () => {
-    const mapSize = 600
-    const center = 300
-    const radius = 150
-    const input: EnzymeCalloutLayoutInput = {
-      sites: [5, 12, 20].map((start, index) => site(`E${index + 1}`, start)),
-      sequenceLength: 900,
-      mapSize,
-      center,
-      radius,
-      outerFeatureOffset: 18,
-    }
-    const callouts = layoutEnzymeCalloutsPacked(input)
-
-    expect(callouts).toHaveLength(3)
-    callouts.forEach((callout) => {
-      const connectorLen = Math.hypot(callout.connectorEnd.x - callout.elbow.x, callout.connectorEnd.y - callout.elbow.y)
-      expect(connectorLen).toBeLessThan(90)
-      expect(Math.hypot(callout.connectorEnd.x - center, callout.connectorEnd.y - center)).toBeGreaterThanOrEqual(radius)
-    })
-  })
-
-  it('keeps packed labels near the ring at large radius', () => {
-    const mapSize = 1600
-    const center = 800
-    const radius = 600
-    const input: EnzymeCalloutLayoutInput = {
-      sites: [5, 40, 80, 120, 200, 280].map((start, index) => site(`E${index + 1}`, start)),
-      sequenceLength: 3600,
-      mapSize,
-      mapWidth: 1600,
-      mapHeight: 1200,
-      center,
-      centerX: center,
-      centerY: 600,
-      radius,
-      outerFeatureOffset: 18,
-    }
-    const callouts = layoutEnzymeCalloutsPacked(input)
-    expect(callouts.length).toBeGreaterThan(0)
-    callouts.forEach((callout) => {
-      const connectorLen = Math.hypot(callout.connectorEnd.x - callout.elbow.x, callout.connectorEnd.y - callout.elbow.y)
-      expect(connectorLen).toBeLessThan(120)
-      expect(callout.box.left).toBeGreaterThanOrEqual(0)
-      expect(callout.box.right).toBeLessThanOrEqual(1600)
-      expect(callout.box.top).toBeGreaterThanOrEqual(0)
-      expect(callout.box.bottom).toBeLessThanOrEqual(1200)
-    })
-  })
-
   it('sizes bond-label ladder clearance and viewBox for stacked callouts', () => {
     const textHeight = 12
     const stubHeight = 8
@@ -1054,5 +904,45 @@ describe('enzyme callout layout', () => {
     const view = fitLinearMapViewBox(callouts, 40, 400, strandY + 20, strandY + 80, 10, 480, 8)
     expect(view.top).toBeLessThanOrEqual(callouts[rows - 1]!.box.top - 10)
     expect(view.height).toBeGreaterThan(aboveStrand)
+  })
+})
+
+describe('leader doubling-back limit', () => {
+  function leader(interiorDegrees: number): EnzymeCallout {
+    const radians = (interiorDegrees * Math.PI) / 180
+    const anchor = { x: 30, y: 40 }
+    const elbow = { x: 40, y: 40 }
+    const outgoing = Math.PI - radians
+    const connectorEnd = {
+      x: elbow.x + Math.cos(outgoing) * 20,
+      y: elbow.y + Math.sin(outgoing) * 20,
+    }
+    return {
+      index: 0,
+      site: site('EcoRI', 10),
+      label: 'EcoRI',
+      anchor,
+      elbow,
+      connectorEnd,
+      x: connectorEnd.x,
+      y: connectorEnd.y,
+      textAnchor: 'start',
+      box: { left: 80, right: 120, top: 80, bottom: 96 },
+      segments: [[anchor, elbow], [elbow, connectorEnd]],
+    }
+  }
+
+  it('keeps a right angle as the limit unless a caller supplies an explicit limit', () => {
+    const bent = leader(87)
+    expect(hasNonAcuteBend(bent.anchor, bent.elbow, bent.connectorEnd)).toBe(false)
+    expect(hasNonAcuteBend(bent.anchor, bent.elbow, bent.connectorEnd, 85)).toBe(true)
+    expect(hasNonAcuteBend(leader(80).anchor, leader(80).elbow, leader(80).connectorEnd, 85)).toBe(false)
+    expect(hasNonAcuteBend(leader(95).anchor, leader(95).elbow, leader(95).connectorEnd)).toBe(true)
+    const input = {
+      sites: [bent.site], sequenceLength: 900, mapSize: 900, center: 450, radius: 160, outerFeatureOffset: 18,
+    }
+    const violations = collectLayoutViolations([bent], { ...input, leaderMinInteriorDegrees: 85 })
+    expect(violations.some((violation) => violation.includes('acute bend'))).toBe(false)
+    expect(collectLayoutViolations([bent], input).some((violation) => violation.includes('acute bend'))).toBe(true)
   })
 })

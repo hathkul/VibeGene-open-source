@@ -4,8 +4,9 @@ import type { RestrictionSite } from '../../domain/types'
 import { createCircularMapLayoutHelpers, splitCircularFeatureCallouts, type CircularMapLayoutHelperScope } from './circularMapLayoutHelpers'
 import type { FeatureRenderInfo } from './featureRendering'
 
-vi.mock('../../domain/circularLaneRouter', () => ({
-  layoutCircularLaneCalloutsStrict: (input: EnzymeCalloutLayoutInput) => {
+vi.mock('../../domain/circularConceptRouter', async (importOriginal) => ({
+  ...await importOriginal(),
+  layoutCircularConceptCalloutsStrict: (input: EnzymeCalloutLayoutInput) => {
     const makeCallout = (site: RestrictionSite, index: number): EnzymeCallout => {
       const anchor = { x: 0, y: 0 }
       const elbow = { x: 0, y: 1 }
@@ -32,7 +33,6 @@ vi.mock('../../domain/circularLaneRouter', () => ({
       hasPlacementFailure: true,
     }
   },
-  summarizeCircularLayout: vi.fn(),
 }))
 
 describe('circular external feature routing', () => {
@@ -48,11 +48,10 @@ describe('circular external feature routing', () => {
       record: { sequence: 'A'.repeat(1000), topology: 'circular' },
       centerX: 400, centerY: 400,
       responsiveMapPolicy: {},
-      displaySettings: { labelRouting: {} },
+      displaySettings: { features: { labelsVisible: true } },
       enzymeCalloutSites: [site('EcoRI', '__enzyme_callout__', 50), site('EcoRI', '__enzyme_callout__', 60)],
       primerCalloutSites: [site('primer', '__primer_callout__0', 80)],
       prioritizedOuterFeatureBudget: 50,
-      circularRouterAlgorithm: 'lane',
     } as CircularMapLayoutHelperScope)
 
     const routed = helpers.routableCombinedCallouts([feature], 250)

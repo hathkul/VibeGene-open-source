@@ -1,5 +1,8 @@
 import { calculateAnnealTemperature } from './primerThermodynamics'
-import { defaultPrimerHybridizationParams } from './primerHybridization'
+import {
+  defaultPrimerHybridizationParams,
+  type PrimerHybridizationParams,
+} from './primerHybridization'
 import {
   refreshExactPrimerBindings,
   resolveDisplayableLayoutsForPrimer,
@@ -112,6 +115,7 @@ export function listPcrAmplicons(
   template: SequenceRecord,
   forwardInput: PcrPrimerInput,
   reverseInput: PcrPrimerInput,
+  hybridization: PrimerHybridizationParams = defaultPrimerHybridizationParams,
 ): PcrAmplicon[] {
   const forwardSequence = normalizeDna(forwardInput.sequence)
   const reverseSequence = normalizeDna(reverseInput.sequence)
@@ -120,15 +124,17 @@ export function listPcrAmplicons(
   const templateSequence = normalizeDna(template.sequence)
   const forwardPrimer = primerForLayout(forwardInput, template)
   const reversePrimer = primerForLayout(reverseInput, template)
+  // The sequence view shows a primer when it passes these settings. PCR must use the
+  // same rules, or a pair that is visible after lowering min Tm still yields no amplicon.
   const forwardLayouts = resolveDisplayableLayoutsForPrimer(
     templateSequence,
     forwardPrimer,
-    defaultPrimerHybridizationParams,
+    hybridization,
   ).filter((layout) => layout.strand === 'forward')
   const reverseLayouts = resolveDisplayableLayoutsForPrimer(
     templateSequence,
     reversePrimer,
-    defaultPrimerHybridizationParams,
+    hybridization,
   ).filter((layout) => layout.strand === 'reverse')
 
   const amplicons: PcrAmplicon[] = []

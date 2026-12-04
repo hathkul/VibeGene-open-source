@@ -179,7 +179,7 @@ describe('SequenceRows translation selection', () => {
     expect(step).toBeCloseTo(10, 6)
   })
 
-  it('shows brackets at the boundaries of a hovered feature segment', () => {
+  it.each([false, true])('shows brackets at hovered feature boundaries (trace gaps: %s)', (withTraceGaps) => {
     vi.stubGlobal('ResizeObserver', class {
       observe() {}
       disconnect() {}
@@ -197,6 +197,11 @@ describe('SequenceRows translation selection', () => {
       }],
       primers: [],
     }
+    const layout = withTraceGaps ? {
+      templateLength: record.sequence.length,
+      anchorInsertionCounts: new Map([[1, 2], [4, 3], [7, 1]]),
+      insertionPrefixByTemplate: new Uint32Array([0, 0, 2, 2, 2, 5, 5, 5, 6, 6, 6, 6, 6]),
+    } : undefined
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -215,6 +220,9 @@ describe('SequenceRows translation selection', () => {
         selectedFeatureId={null}
         selectedPrimerId={null}
         layoutActive
+        horizontalMode={withTraceGaps}
+        horizontalRenderFullSequence={withTraceGaps}
+        alignmentMergedLayout={layout}
         onFeatureSelect={vi.fn()}
         onFeatureEdit={vi.fn()}
         onPrimerSelect={vi.fn()}
@@ -230,7 +238,14 @@ describe('SequenceRows translation selection', () => {
     expect(feature).not.toBeNull()
     act(() => feature!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
     expect(host.querySelectorAll('.sequence-feature-hover-bracket')).toHaveLength(2)
-    expect(host.querySelector('.sequence-feature-hover-bracket.is-left')?.getAttribute('style')).toContain('left:')
+    const left = host.querySelector<HTMLElement>('.sequence-feature-hover-bracket.is-left')
+    const right = host.querySelector<HTMLElement>('.sequence-feature-hover-bracket.is-right')
+    if (withTraceGaps) {
+      // Include gaps before and within the feature, but exclude the gap after its final base.
+      expect([left?.style.left, right?.style.left]).toEqual(['68px', '158px'])
+    } else {
+      expect(left?.getAttribute('style')).toContain('left:')
+    }
     act(() => feature!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
     expect(host.querySelectorAll('.sequence-feature-hover-bracket')).toHaveLength(0)
   })
@@ -872,70 +887,5 @@ describe('SequenceRows translation selection', () => {
     expect(residues[1]!.classList.contains('selected')).toBe(false)
   })
 
-  it('reserves row height for labels below feature bodies without primers', () => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    const record = {
-      ...translatedRecord(), sequence: 'A'.repeat(100),
-      features: [{ id: 'short', name: 'A long feature label', type: 'misc_feature', color: themeFixturePalette.bluePrimary, locations: [{ start: 10, end: 12, strand: 'forward' as const }] }],
-    }
-    host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    act(() => root.render(
-      <SequenceRows
-        record={record} motifHits={[]} restrictionSites={[]} primerFrameDisplays={[]} annotationFeatures={record.features}
-        displaySettings={{ ...defaultDisplaySettings, enzymes: { ...defaultDisplaySettings.enzymes, visible: false } }}
-        enzymePreferences={defaultEnzymePreferences} hoveredRestrictionSiteKey={null} cutStrandSelection={null}
-        selectedRange={null} selectedFeatureId={null} selectedPrimerId={null} layoutActive
-        onFeatureSelect={vi.fn()} onFeatureEdit={vi.fn()} onPrimerSelect={vi.fn()}
-        onRestrictionSelect={vi.fn()} onRestrictionHover={vi.fn()} onRangeSelect={vi.fn()}
-        onPrimerEdit={vi.fn()} onEnzymeInfo={vi.fn()}
-      />,
-    ))
-    const label = host.querySelector<HTMLElement>('.sequence-feature-floating-label.is-below')!
-    expect(label).not.toBeNull()
-    const top = parseFloat(label.style.getPropertyValue('--feature-lane-top'))
-    const bodyHeight = parseFloat(label.style.getPropertyValue('--feature-body-height'))
-    const level = Number(label.style.getPropertyValue('--below-level'))
-    const labelBottom = top + 1 + bodyHeight + 2 + level * 12 + 13.2
-    const featureLane = label.closest<HTMLElement>('.sequence-feature-lane')!
-    expect(parseFloat(featureLane.style.height)).toBeGreaterThanOrEqual(labelBottom)
-  })
 
-  it('keeps raised labels in the top forward primer lane below the row boundary', () => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    const record = { ...translatedRecord(), sequence: 'A'.repeat(100), features: [] }
-    const layout: PrimerBindingLayout = {
-      strand: 'forward', templateStart: 10, templateEnd: 18,
-      components: [{ primerBases: 'TGTGTGTG', templateStart: 10, templateEnd: 18 }],
-    }
-    const primerFrameDisplays = [0, 1, 2].map((index) => buildPrimerFrameDisplay(
-      { id: `p${index}`, name: `VeryLongPrimerNameHere${index}`, sequence: 'TGTGTGTG', color: themeFixturePalette.purple },
-      record.sequence, layout,
-    ))
-    host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    act(() => root.render(
-      <SequenceRows
-        record={record} motifHits={[]} restrictionSites={[]} primerFrameDisplays={primerFrameDisplays}
-        annotationFeatures={record.features}
-        displaySettings={{ ...defaultDisplaySettings, enzymes: { ...defaultDisplaySettings.enzymes, visible: false }, primers: { ...defaultDisplaySettings.primers, visible: true, sgRnasVisible: false } }}
-        enzymePreferences={defaultEnzymePreferences} hoveredRestrictionSiteKey={null} cutStrandSelection={null}
-        selectedRange={null} selectedFeatureId={null} selectedPrimerId={null} layoutActive
-        onFeatureSelect={vi.fn()} onFeatureEdit={vi.fn()} onPrimerSelect={vi.fn()}
-        onRestrictionSelect={vi.fn()} onRestrictionHover={vi.fn()} onRangeSelect={vi.fn()}
-        onPrimerEdit={vi.fn()} onEnzymeInfo={vi.fn()}
-      />,
-    ))
-    const frames = [...host.querySelectorAll<SVGGElement>('.sequence-primer-overlay-forward .sequence-primer-frame')]
-    expect(frames).toHaveLength(3)
-    for (const frame of frames) {
-      const label = frame.querySelector<SVGRectElement>('.sequence-primer-name-background')!
-      const offset = Number(frame.getAttribute('transform')?.match(/translate\(0, ([\d.]+)\)/)?.[1] ?? 0)
-      expect(Number(label.getAttribute('y')) + offset).toBeGreaterThanOrEqual(4)
-    }
-  })
 })

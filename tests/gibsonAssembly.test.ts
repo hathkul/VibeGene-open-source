@@ -15,6 +15,7 @@ import {
   resolveGibsonPart,
   suggestGibsonFragmentOrder,
 } from '../src/domain/gibsonAssembly'
+import { defaultPrimerHybridizationParams } from '../src/domain/primerHybridization'
 import { reverseComplement } from '../src/domain/sequence'
 import type { SequenceRecord } from '../src/domain/types'
 
@@ -47,6 +48,25 @@ function directPart(role: 'vector' | 'fragment', record: SequenceRecord) {
 }
 
 describe('gibsonAssembly', () => {
+  it('uses the selected hybridization cutoff for PCR-amplified fragments', () => {
+    const forward = 'AAAAAAAAAT'
+    const reverse = 'ATTTTTTTTA'
+    const record = makeRecord('low Tm', `GGGG${forward}CCCCCCCCCC${reverseComplement(reverse)}GGGG`)
+    const config = {
+      ...defaultGibsonPartConfig('fragment', record),
+      linearizationMode: 'pcr' as const,
+      forwardPrimer: { name: 'F', sequence: forward, phosphorylated: false },
+      reversePrimer: { name: 'R', sequence: reverse, phosphorylated: false },
+    }
+    expect(resolveGibsonPart(config, 0).amplicons).toHaveLength(0)
+    const allowed = resolveGibsonPart(config, 0, 0, 0, {
+      ...defaultPrimerHybridizationParams,
+      minMeltingTemperature: 0,
+    })
+    expect(allowed.amplicons).toHaveLength(1)
+    expect(allowed.sequence).toBe(`${forward}CCCCCCCCCC${reverseComplement(reverse)}`)
+  })
+
   it('gives Fragment 1 and Fragment 2 distinct colors in linear assembly', () => {
     // Matches GibsonAssemblyDialog: first slot fragmentIndex/colorIndex 0; next slot label 1, color 1.
     const first = resolveGibsonPart(

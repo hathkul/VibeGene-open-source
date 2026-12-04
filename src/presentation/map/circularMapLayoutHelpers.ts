@@ -1,23 +1,17 @@
 import { isOrfFeature } from '../../domain/orfPrediction'
 import {
   collectLayoutViolations,
-  layoutEnzymeCallouts,
-  layoutEnzymeCalloutsPacked,
-  layoutEnzymeCalloutsStrict,
-  hasNonBoundsLayoutViolations,
-  leaderBendAngleDegrees,
+  validateCircularLayoutGeometry,
   type EnzymeCallout,
   type EnzymeCalloutLayoutInput,
-  type EnzymeCalloutLayoutResult,
 } from '../../domain/mapLayout'
 import { enforceAllOrNoneEnzymeCallouts, expectedEnzymeSiteCounts } from '../../domain/enzymeLabelBudget'
+import { CIRCULAR_LEADER_INK_CLEARANCE_PX } from './conceptLeaderAttachment'
 import {
   CIRCULAR_FEATURE_HALF_WIDTH_PX,
   circularFeatureLevelLimit,
-  circularMapTitleFitsInsideRing,
 } from '../../domain/circularMapResponsive'
-import { layoutCircularLaneCalloutsStrict, summarizeCircularLayout } from '../../domain/circularLaneRouter'
-import { layoutCircularEllipticCalloutsStrict } from '../../domain/circularEllipticRouter'
+import { CONCEPT_MINIMUM_RING_RADIUS_PX, layoutCircularConceptCalloutsStrict } from '../../domain/circularConceptRouter'
 import { circularMapPolarPoint, circularMapSweepRadians } from '../../domain/circularMapGeometry'
 import { preferredFeatureLabelSegmentIds } from '../../domain/featureLabelPlacement'
 import type { RestrictionSite, SequenceRecord } from '../../domain/types'
@@ -31,7 +25,7 @@ import {
 import { calloutLabelForSite, featureDisplayName } from './mapPrimitives'
 import { elapsedMs, type RouterClock, type RouterProfileEntry } from './circularMapDiagnostics'
 
-export type MapLayoutMode = 'standard' | 'packedFallback' | 'arcOverflow'
+export type MapLayoutMode = 'standard' | 'arcOverflow'
 
 /** Router results can omit enzyme callouts, so array positions are not input indices. */
 export function splitCircularFeatureCallouts<T>(
@@ -53,63 +47,38 @@ export function splitCircularFeatureCallouts<T>(
 }
 
 const MAX_INNER_FEATURE_LABELS = 60
-const CIRCULAR_MAP_CONTENT_PADDING_PX = 10
-const CIRCULAR_MAP_BELOW_TITLE_HEIGHT_PX = 54
-const RENDERED_BEND_TARGET_DEGREES = 120
-
-type CircularMapLayoutDisplaySettings = {
-  features: { labelsVisible: boolean }
-  labelRouting: {
-    labelCurveShape?: 'ellipse' | 'arcs'
-    ellipticRaySlideEnabled?: boolean
-    ellipticRaySlideClearancePx?: number
-    ellipticRadialImplodeEnabled?: boolean
-    ellipticRadialImplodeClearancePx?: number
-    ellipticRadialImplodeMinRingDistancePx?: number
-    ellipticBalanceRing?: boolean
-    ellipticRingGap: number
-    ellipticSideBudget?: number | null
-    ellipticHorizontalGapPx: number | null
-    ellipticVerticalGapPx: number | null
-    arcHorizontalGapPx?: number | null
-    arcUpperVerticalGapPx?: number | null
-    arcLowerVerticalGapPx?: number | null
-    arcUpperTipAngleDegrees?: number | null
-    arcLowerTipAngleDegrees?: number | null
-    arcCompactOverflowLabels?: boolean
-  }
-}
-
 export type CircularMapLayoutHelperScope = {
   record: SequenceRecord
   centerX: number
   centerY: number
-  responsiveMapPolicy: ReturnType<typeof import('../../domain/circularMapResponsive').resolveCircularMapResponsivePolicy>
+  responsiveMapPolicy: ReturnType<typeof import('../../domain/circularMapResponsive').circularMapFeaturePolicy>
   featureTrackStart: number
   nominalFeatureTrackGap: number
   renderedFeatures: FeatureRenderInfo[]
-  orfRenderedFeatures: FeatureRenderInfo[]
   featureInlineFontSizePx: number
-  titleTextWidthEstimate: number
-  displaySettings: CircularMapLayoutDisplaySettings
+  displaySettings: { features: { labelsVisible: boolean } }
   allowOuterFeatureLabels: boolean
-  circularRouterAlgorithm: string
-  circularRouterCompareEnabled: boolean
+  conceptMinInteriorDegrees?: number
+  conceptRingRadiusOffsetPx?: number
+  conceptRingCenterOffsetX?: number
+  conceptRingCenterOffsetY?: number
+  conceptMinRingGapPx?: number
+  conceptPolarShoulderInsetPercent?: number
+  conceptBendBalance?: EnzymeCalloutLayoutInput['conceptBendBalance']
   routerProfileEnabled: boolean
-  routerPackedDebugEnabled: boolean
   layoutMapSize: number
   layoutMapWidth: number
   layoutMapHeight: number
   enzymeOuterOffset: number
-  ellipticOvoidK: number
   showEnzymePositions: boolean
   outsideLabelFontSizePx: number
   enzymeCalloutSites: RestrictionSite[]
   primerCalloutSites: RestrictionSite[]
   prioritizedOuterFeatureBudget: number
-  mapSize: number
   circularCalloutPadding: (site: RestrictionSite) => number
+  circularVerticalLabelGapPx?: number
   circularCalloutTextWidth: (site: RestrictionSite, label: string) => number
+  circularCalloutTextHeight?: (site: RestrictionSite, label: string) => number
   /** Compute expensive violation details only when diagnostics are enabled. */
   includeViolationDetails?: boolean
   /** Rebuild the rendered ring anchor used for final geometry validation. */
@@ -129,33 +98,33 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
     featureTrackStart,
     nominalFeatureTrackGap,
     renderedFeatures,
-    orfRenderedFeatures,
     featureInlineFontSizePx,
-    titleTextWidthEstimate,
     displaySettings,
     allowOuterFeatureLabels,
-    circularRouterAlgorithm,
-    circularRouterCompareEnabled,
+    conceptMinInteriorDegrees = 90,
+    conceptRingRadiusOffsetPx = 0,
+    conceptRingCenterOffsetX,
+    conceptRingCenterOffsetY,
+    conceptMinRingGapPx,
+    conceptBendBalance,
+    conceptPolarShoulderInsetPercent,
     routerProfileEnabled,
-    routerPackedDebugEnabled,
     layoutMapSize,
     layoutMapWidth,
     layoutMapHeight,
     enzymeOuterOffset,
-    ellipticOvoidK,
     showEnzymePositions,
     outsideLabelFontSizePx,
     enzymeCalloutSites,
     primerCalloutSites,
     prioritizedOuterFeatureBudget,
-    mapSize,
     circularCalloutPadding,
+    circularVerticalLabelGapPx = 2,
     circularCalloutTextWidth,
+    circularCalloutTextHeight,
     renderedCalloutAnchor,
     includeViolationDetails = false,
   } = scope
-
-  const titleInsideAtRadiusCache = new Map<number, boolean>()
 
   function polarPoint(position: number, offset: number, baseRadius: number, center = { x: centerX, y: centerY }) {
     return circularMapPolarPoint(position, record.sequence.length, center.x, center.y, baseRadius, offset, record.topology)
@@ -257,15 +226,30 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
 
   function featureInnerLabelAtRadius(info: FeatureRenderInfo, radialUnits: number, withLine: boolean, mapRadius: number) {
     const midpoint = (info.start + info.end) / 2
-    const anchor = polarPoint(midpoint, 0, featureRadiusAt(info.level, mapRadius))
-    const labelRadius = Math.max(34, featureRadiusAt(info.level, mapRadius) - radialUnits * featureTrackGapFor(mapRadius))
+    const trackRadius = featureRadiusAt(info.level, mapRadius)
+    const labelRadius = Math.max(34, trackRadius - radialUnits * featureTrackGapFor(mapRadius))
+    // The leader used to leave the middle of the band, so it crossed the fill.
+    // The band outline is 1.2px, centered on the rim, and the leader stroke is
+    // 1px. Starting one outline-width inside the fill keeps both strokes in the lumen.
+    const anchorRadius = withLine
+      ? trackRadius - CIRCULAR_FEATURE_HALF_WIDTH_PX - 1.2
+      : trackRadius
+    const anchor = polarPoint(midpoint, 0, anchorRadius)
     const labelWidth = featureDisplayName(info.feature).length * featureInlineFontSizePx * 0.56 + 14
     const labelSpan = Math.min(record.sequence.length * 0.24, Math.max(record.sequence.length * 0.025, (labelWidth / (circularMapSweepRadians(record.topology) * labelRadius)) * record.sequence.length))
     const labelStart = midpoint - labelSpan / 2
     const labelEnd = midpoint + labelSpan / 2
     const labelPath = featureLabelArcAtRadius({ ...info, start: labelStart, end: labelEnd }, labelRadius)
     const labelPoint = polarPoint(midpoint, 0, labelRadius)
-    return { kind: 'inner' as const, anchor, labelPoint, labelPath, labelStart, labelEnd, withLine }
+    // The label path runs through the glyph center. The painted glyph box sits
+    // about a pixel outside the em, so stop an extra pixel short of half the
+    // font plus the outside-leader ink clearance.
+    const leaderEndRadius = Math.min(
+      anchorRadius - 1,
+      labelRadius + featureInlineFontSizePx / 2 + 1 + CIRCULAR_LEADER_INK_CLEARANCE_PX,
+    )
+    const leaderEnd = polarPoint(midpoint, 0, withLine ? leaderEndRadius : labelRadius)
+    return { kind: 'inner' as const, anchor, labelPoint, leaderEnd, labelPath, labelStart, labelEnd, withLine }
   }
 
   function circularRanges(start: number, end: number) {
@@ -326,371 +310,111 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
       )
   }
 
-  function runStrictCircularLayout(
-    input: EnzymeCalloutLayoutInput,
-    options: { compare?: boolean } = {},
-    profileClock: RouterClock | null = null,
-  ): EnzymeCalloutLayoutResult {
-    // The comparison runs the classic O(n²) router; only do it on the final render pass,
-    // never inside the radius search (which calls this dozens of times per frame).
-    if (circularRouterCompareEnabled && options.compare && profileClock) {
-      const classicStarted = profileClock.now()
-      const classic = layoutEnzymeCalloutsStrict(input)
-      const classicMs = elapsedMs(profileClock, classicStarted)
-      const laneStarted = profileClock.now()
-      const lane = layoutCircularLaneCalloutsStrict(input)
-      const laneMs = elapsedMs(profileClock, laneStarted)
-      const ellipticStarted = profileClock.now()
-      const elliptic = layoutCircularEllipticCalloutsStrict(input)
-      const ellipticMs = elapsedMs(profileClock, ellipticStarted)
-      console.info('[circularRouter][compare]', {
-        radius: input.radius,
-        sites: input.sites.length,
-        classic: {
-          ms: Number(classicMs.toFixed(2)),
-          placed: classic.callouts.length,
-          fail: classic.hasPlacementFailure ? 1 : 0,
-          violations: collectLayoutViolations(classic.callouts, input).length,
-          ...summarizeCircularLayout(classic.callouts, input),
-        },
-        lane: {
-          ms: Number(laneMs.toFixed(2)),
-          placed: lane.callouts.length,
-          fail: lane.hasPlacementFailure ? 1 : 0,
-          violations: collectLayoutViolations(lane.callouts, input).length,
-          ...summarizeCircularLayout(lane.callouts, input),
-        },
-        elliptic: {
-          ms: Number(ellipticMs.toFixed(2)),
-          placed: elliptic.callouts.length,
-          fail: elliptic.hasPlacementFailure ? 1 : 0,
-          violations: collectLayoutViolations(elliptic.callouts, input).length,
-          ...summarizeCircularLayout(elliptic.callouts, input),
-        },
-      })
-    }
-
-    const raw =
-      circularRouterAlgorithm === 'lane'
-        ? layoutCircularLaneCalloutsStrict(input)
-        : circularRouterAlgorithm === 'elliptic'
-          ? layoutCircularEllipticCalloutsStrict(input)
-          : layoutEnzymeCalloutsStrict(input)
-    const inputEnzymeExpectations = expectedEnzymeSiteCounts(input.sites)
-    const enforced = enforceAllOrNoneEnzymeCallouts(raw.callouts, inputEnzymeExpectations)
-    const droppedPartial = enforced.droppedEnzymes.length > 0
-    if (droppedPartial && routerProfileEnabled) {
-      console.info('[circularRouter][allOrNone]', {
-        droppedEnzymes: enforced.droppedEnzymes,
-        before: raw.callouts.length,
-        after: enforced.callouts.length,
-        expectedFromInput: [...inputEnzymeExpectations.entries()],
-      })
-    }
-    return {
-      callouts: enforced.callouts,
-      hasPlacementFailure: raw.hasPlacementFailure || droppedPartial,
-      overflowMode: raw.overflowMode,
-      ringCenter: raw.ringCenter,
-      routingQuality: raw.routingQuality,
-    }
-  }
-
-  function calloutLayoutInput(
-    sites: RestrictionSite[],
+  function routableCombinedCallouts(
+    outerFeatureInfos: FeatureRenderInfo[],
     mapRadius: number,
-    debugSink?: Array<Record<string, unknown>>,
-    optimizationPass: 'coarse' | 'final' = 'final',
-    centerOverride?: { x: number; y: number },
+    profileEntries?: RouterProfileEntry[],
+    profileClock: RouterClock | null = null,
   ) {
-    const inputCenterX = centerOverride?.x ?? centerX
-    const inputCenterY = centerOverride?.y ?? centerY
-    return {
+    const started = profileEntries && profileClock ? profileClock.now() : 0
+    const candidates = externalFeatureCandidates(outerFeatureInfos).slice(0, prioritizedOuterFeatureBudget)
+    const baseSites = [...enzymeCalloutSites, ...primerCalloutSites]
+    const sites = [...baseSites, ...candidates.map((candidate) => candidate.site)]
+    const input: EnzymeCalloutLayoutInput = {
       sites,
       sequenceLength: record.sequence.length,
       topology: record.topology,
       mapSize: layoutMapSize,
       mapWidth: layoutMapWidth,
       mapHeight: layoutMapHeight,
-      bottomReservedPx:
-        circularRouterAlgorithm === 'elliptic' && !titleFitsInsideAtRadius(mapRadius)
-          ? CIRCULAR_MAP_CONTENT_PADDING_PX + CIRCULAR_MAP_BELOW_TITLE_HEIGHT_PX
-          : 0,
-      center: inputCenterX,
-      centerX: inputCenterX,
-      centerY: inputCenterY,
+      center: centerX,
+      centerX,
+      centerY,
       radius: mapRadius,
       outerFeatureOffset: enzymeOuterOffset,
       rulerContactOffset: 1,
-      labelCurveShape: displaySettings.labelRouting.labelCurveShape ?? 'arcs',
-      ovoidK: ellipticOvoidK,
-      raySlideEnabled: displaySettings.labelRouting.ellipticRaySlideEnabled === true,
-      raySlideClearancePx: displaySettings.labelRouting.ellipticRaySlideClearancePx ?? 4,
-      radialImplodeEnabled: displaySettings.labelRouting.ellipticRadialImplodeEnabled === true,
-      radialImplodeClearancePx: displaySettings.labelRouting.ellipticRadialImplodeClearancePx ?? 4,
-      radialImplodeMinRingDistancePx: displaySettings.labelRouting.ellipticRadialImplodeMinRingDistancePx ?? 24,
-      balanceRing: displaySettings.labelRouting.ellipticBalanceRing !== false,
-      optimizationPass,
-      ringGap: displaySettings.labelRouting.ellipticRingGap ?? 0,
-      ...(responsiveMapPolicy.sideBudgetOverride !== undefined
-        ? { sideBudget: responsiveMapPolicy.sideBudgetOverride }
-        : {}),
-      adaptiveSideBudget: displaySettings.labelRouting.ellipticSideBudget == null,
-      ...(displaySettings.labelRouting.ellipticHorizontalGapPx !== null
-        ? { ellipticHorizontalGapPx: displaySettings.labelRouting.ellipticHorizontalGapPx }
-        : {}),
-      ...(displaySettings.labelRouting.ellipticVerticalGapPx !== null
-        ? { ellipticVerticalGapPx: displaySettings.labelRouting.ellipticVerticalGapPx }
-        : {}),
-      ...(displaySettings.labelRouting.arcHorizontalGapPx != null
-        ? { arcHorizontalGapPx: displaySettings.labelRouting.arcHorizontalGapPx }
-        : {}),
-      ...(displaySettings.labelRouting.arcUpperVerticalGapPx != null
-        ? { arcUpperVerticalGapPx: displaySettings.labelRouting.arcUpperVerticalGapPx }
-        : {}),
-      ...(displaySettings.labelRouting.arcLowerVerticalGapPx != null
-        ? { arcLowerVerticalGapPx: displaySettings.labelRouting.arcLowerVerticalGapPx }
-        : {}),
-      ...(displaySettings.labelRouting.arcUpperTipAngleDegrees != null
-        ? { arcUpperTipAngleDegrees: displaySettings.labelRouting.arcUpperTipAngleDegrees }
-        : {}),
-      ...(displaySettings.labelRouting.arcLowerTipAngleDegrees != null
-        ? { arcLowerTipAngleDegrees: displaySettings.labelRouting.arcLowerTipAngleDegrees }
-        : {}),
-      arcCompactOverflowLabels:
-        displaySettings.labelRouting.arcCompactOverflowLabels === true,
-      labelForSite: (site: RestrictionSite) => calloutLabelForSite(site, showEnzymePositions),
-      textHeightForSite: (site: RestrictionSite) =>
-        site.match === '__feature_callout__'
+      leaderMinInteriorDegrees: conceptMinInteriorDegrees,
+      conceptRingRadiusOffsetPx,
+      conceptRingCenterOffsetX,
+      conceptRingCenterOffsetY,
+      conceptMinRingGapPx,
+      conceptBendBalance,
+      conceptPolarShoulderInsetPercent,
+      conceptRingRadiusCeiling: Math.hypot(layoutMapWidth, layoutMapHeight),
+      conceptMinimumRingRadiusPx: CONCEPT_MINIMUM_RING_RADIUS_PX,
+      labelForSite: (site) => calloutLabelForSite(site, showEnzymePositions),
+      textHeightForSite: (site) =>
+        circularCalloutTextHeight?.(site, calloutLabelForSite(site, showEnzymePositions)) ??
+        (site.match === '__feature_callout__'
           ? outsideLabelFontSizePx + 14
           : site.match.startsWith('__primer_callout__')
             ? outsideLabelFontSizePx + 4
-            : outsideLabelFontSizePx + 2,
-      labelPaddingForSite: (site: RestrictionSite) => circularCalloutPadding(site),
-      labelWidthForSite: (site: RestrictionSite, label: string) =>
-        circularCalloutTextWidth(site, label),
-      debugLog: debugSink ? (entry: Record<string, unknown>) => debugSink.push(entry) : undefined,
+            : outsideLabelFontSizePx + 2),
+      labelPaddingForSite: circularCalloutPadding,
+      circularVerticalLabelGapPx,
+      labelWidthForSite: circularCalloutTextWidth,
     }
-  }
-
-  function routableCombinedCallouts(
-    outerFeatureInfos: FeatureRenderInfo[],
-    mapRadius: number,
-    options: {
-      profileEntries?: RouterProfileEntry[]
-      nonBoundsOnly?: boolean
-      packedFallback?: boolean
-      knownStrictInvalid?: boolean
-      compare?: boolean
-      optimizationPass?: 'coarse' | 'final'
-      centerOverride?: { x: number; y: number }
-    } = {},
-    profileClock: RouterClock | null = null,
-  ) {
-    const {
-      profileEntries,
-      nonBoundsOnly = false,
-      packedFallback = false,
-      knownStrictInvalid = false,
-      compare = false,
-      optimizationPass = 'final',
-      centerOverride,
-    } = options
-    const started = profileEntries && profileClock ? profileClock.now() : 0
-    const rankedOuterCandidates = externalFeatureCandidates(outerFeatureInfos)
-    const selectedOuterCandidates = rankedOuterCandidates.slice(0, prioritizedOuterFeatureBudget)
-    // Enzyme set is already all-or-none budgeted; never slice mid-enzyme for outer features.
-    const selectedEnzymeSites = enzymeCalloutSites
-    const baseSites = [...selectedEnzymeSites, ...primerCalloutSites]
-
-    if (packedFallback && knownStrictInvalid) {
-      const packedInput = calloutLayoutInput(
-        [...baseSites, ...selectedOuterCandidates.map((candidate) => candidate.site)],
-        mapRadius,
-        undefined,
-        'final',
-        centerOverride,
-      )
-      const packedRaw = layoutEnzymeCalloutsPacked(packedInput)
-      const packedCallouts = enforceAllOrNoneEnzymeCallouts(
-        packedRaw,
-        expectedEnzymeSiteCounts(packedInput.sites),
-      ).callouts
-      profileEntries?.push({
-        step: 'routableCombinedCallouts.packedFromRadius',
-        ms: elapsedMs(profileClock, started),
-        details: `r=${mapRadius} labels=${packedCallouts.length}`,
+    const raw = layoutCircularConceptCalloutsStrict(input)
+    const expected = expectedEnzymeSiteCounts(sites)
+    const { callouts, droppedEnzymes } = enforceAllOrNoneEnzymeCallouts(raw.callouts, expected)
+    const placementFailure = raw.hasPlacementFailure || droppedEnzymes.length > 0
+    if (droppedEnzymes.length && routerProfileEnabled) {
+      console.info('[circularRouter][allOrNone]', {
+        droppedEnzymes,
+        before: raw.callouts.length,
+        after: callouts.length,
+        expectedFromInput: [...expected.entries()],
       })
-      return {
-        callouts: packedCallouts,
-        candidates: selectedOuterCandidates,
-        violations: [],
-        baseSiteCount: baseSites.length,
-        packedUsed: true,
-        strictInvalid: true,
-        placementFailure: null,
-        nonBoundsGeometryViolation: null,
-        mode: 'packedFallback' as const,
-      }
     }
 
-    function evaluateWithOuterCount(outerCount: number) {
-      const candidates = selectedOuterCandidates.slice(0, outerCount)
-      const input = calloutLayoutInput(
-        [...baseSites, ...candidates.map((candidate) => candidate.site)],
-        mapRadius,
-        undefined,
-        optimizationPass,
-        centerOverride,
-      )
-      const strictLayout = runStrictCircularLayout(input, { compare }, profileClock)
-      // The elliptic router may move the ring while leaving the viewport fixed. Validate the
-      // returned leader geometry against the actual ring, not the original layout midpoint.
-      const returnedCenter = strictLayout.ringCenter ?? { x: input.centerX ?? input.center, y: input.centerY ?? input.center }
-      const validationInput = strictLayout.ringCenter
-        ? { ...input, centerX: strictLayout.ringCenter.x, centerY: strictLayout.ringCenter.y }
-        : input
-      const validationCallouts = renderedCalloutAnchor
-        ? strictLayout.callouts.map((callout) => {
-            const anchor = renderedCalloutAnchor(callout, returnedCenter, mapRadius)
-            return {
-              ...callout,
-              anchor,
-              segments: [
-                [anchor, callout.elbow],
-                [callout.elbow, callout.connectorEnd],
-              ] as EnzymeCallout['segments'],
-            }
-          })
-        : strictLayout.callouts
-      const routingQuality = strictLayout.routingQuality && renderedCalloutAnchor
-        ? (() => {
-            const bends = validationCallouts
-              .map((callout) => leaderBendAngleDegrees(callout))
-              .filter((angle): angle is number => angle !== null)
-            return {
-              ...strictLayout.routingQuality,
-              minBendAngle: bends.length ? Math.min(...bends) : 180,
-              meanBendAngle: bends.length
-                ? bends.reduce((sum, angle) => sum + angle, 0) / bends.length
-                : 180,
-              belowTargetBendCount: bends.filter((angle) => angle < RENDERED_BEND_TARGET_DEGREES).length,
-              belowTargetBendSeverity: bends.reduce(
-                (sum, angle) => sum + Math.max(0, RENDERED_BEND_TARGET_DEGREES - angle),
-                0,
-              ),
-            }
-          })()
-        : strictLayout.routingQuality
-      const nonBoundsGeometryViolation = hasNonBoundsLayoutViolations(validationCallouts, validationInput)
-      const nonBoundsViolations = strictLayout.hasPlacementFailure || nonBoundsGeometryViolation
-      const allViolations =
-        strictLayout.hasPlacementFailure ||
-        (strictLayout.overflowMode
-          ? nonBoundsViolations
-          : collectLayoutViolations(validationCallouts, validationInput).length > 0)
-      const hasViolations = nonBoundsOnly ? nonBoundsViolations : allViolations
-      const callouts = strictLayout.callouts
-      return {
-        candidates,
-        input: validationInput,
-        callouts,
-        validationCallouts,
-        hasViolations,
-        placementFailure: strictLayout.hasPlacementFailure,
-        nonBoundsGeometryViolation,
-        // Radius selection must use the same returned-center geometric validation as
-        // rendering. Placement failure alone does not detect every leader/label crossing.
-        strictInvalid: nonBoundsViolations,
-        overflowMode: strictLayout.overflowMode,
-        routingQuality,
-        ringCenterX: strictLayout.ringCenter?.x,
-        ringCenterY: strictLayout.ringCenter?.y,
-      }
+    const returnedCenter = raw.ringCenter ?? { x: centerX, y: centerY }
+    const bounds = raw.metrics?.layoutDimensions
+    const validationInput = {
+      ...input,
+      ...(bounds ? { mapWidth: bounds.width, mapHeight: bounds.height } : {}),
+      ...(raw.metrics?.bendTargetRelaxed ? { leaderMinInteriorDegrees: 0 } : {}),
+      centerX: returnedCenter.x,
+      centerY: returnedCenter.y,
+      radius: raw.ringRadius ?? mapRadius,
     }
-
-    // Keep feature labels in every radius trial. Dropping them to make an enzyme layout
-    // feasible makes their visibility depend on which enzymes happen to be shown.
-    const best = evaluateWithOuterCount(selectedOuterCandidates.length)
-    let violations: string[]
-    if (includeViolationDetails) {
-      const collected = collectLayoutViolations(best.validationCallouts, best.input)
-      violations = nonBoundsOnly
-        ? collected.filter((violation) => !/out-of-bounds|out of bounds/i.test(violation))
-        : collected
-      if (!violations.length && best.placementFailure) {
-        violations.push('router reported placement failure')
-      } else if (!violations.length && best.hasViolations) {
-        violations.push(nonBoundsOnly ? 'non-bounds geometry violation' : 'layout violation')
-      }
-    } else {
-      violations = best.hasViolations
-        ? [nonBoundsOnly ? 'non-bounds violation detected' : 'placement failure or layout violation detected']
-        : nonBoundsOnly
-          ? []
-          : collectLayoutViolations(best.validationCallouts, best.input)
-    }
-
-    // Packed fallback should only react to strict geometric infeasibility,
-    // not to generic bounds diagnostics that can be resolved by scrolling.
-    if (!nonBoundsOnly && packedFallback && best.hasViolations) {
-      const packedDebugEntries: Array<Record<string, unknown>> = []
-      const packedInput = calloutLayoutInput(
-        [...baseSites, ...selectedOuterCandidates.map((candidate) => candidate.site)],
-        mapRadius,
-        routerPackedDebugEnabled ? packedDebugEntries : undefined,
-        'final',
-        centerOverride,
-      )
-      const packedRaw = layoutEnzymeCalloutsPacked(packedInput)
-      const packedCallouts = enforceAllOrNoneEnzymeCallouts(packedRaw, expectedEnzymeSiteCounts(packedInput.sites)).callouts
-      if (routerPackedDebugEnabled && packedDebugEntries.length) {
-        console.groupCollapsed(`[router][packed-debug] labels=${packedDebugEntries.length} radius=${Math.round(mapRadius)} mapSize=${mapSize} (outer+enzymes)`)
-        console.table(packedDebugEntries)
-        console.groupEnd()
-      }
-      if (profileEntries) {
-        profileEntries.push({
-          step: 'routableCombinedCallouts.packedFallback',
-          ms: 0,
-          details: `forcedOuter=${selectedOuterCandidates.length}`,
+    const validationCallouts = renderedCalloutAnchor
+      ? callouts.map((callout) => {
+          const anchor = renderedCalloutAnchor(callout, returnedCenter, validationInput.radius)
+          return {
+            ...callout,
+            anchor,
+            segments: [[anchor, callout.elbow], [callout.elbow, callout.connectorEnd]] as EnzymeCallout['segments'],
+          }
         })
-      }
-      return {
-        callouts: packedCallouts,
-        candidates: selectedOuterCandidates,
-        violations: [],
-        baseSiteCount: baseSites.length,
-        packedUsed: true,
-        strictInvalid: true,
-        placementFailure: best.placementFailure,
-        nonBoundsGeometryViolation: best.nonBoundsGeometryViolation,
-        mode: 'packedFallback' as const,
-      }
-    }
-
-    if (profileEntries) {
-      profileEntries.push({
-        step: 'routableCombinedCallouts',
-        ms: elapsedMs(profileClock, started),
-        details: `r=${mapRadius} candidatesIn=${outerFeatureInfos.length} kept=${best.candidates.length} violations=${violations.length} strictInvalid=${best.strictInvalid ? 1 : 0}`,
-      })
-    }
-
+      : callouts
+    const validation = validateCircularLayoutGeometry(
+      { ...raw, callouts, hasPlacementFailure: placementFailure },
+      validationInput,
+      validationCallouts,
+    )
+    const strictInvalid = validation.nonBoundsViolations
+    let violations = includeViolationDetails || !validation.hasViolations
+      ? collectLayoutViolations(validationCallouts, validationInput)
+      : ['placement failure or layout violation detected']
+    if (!violations.length && placementFailure) violations = ['router reported placement failure']
+    profileEntries?.push({
+      step: 'routableCombinedCallouts',
+      ms: elapsedMs(profileClock, started),
+      details: `r=${mapRadius} candidatesIn=${outerFeatureInfos.length} kept=${candidates.length} violations=${violations.length} strictInvalid=${strictInvalid ? 1 : 0}`,
+    })
     return {
-      callouts: best.callouts,
-      candidates: best.candidates,
+      callouts,
+      candidates,
       violations,
       baseSiteCount: baseSites.length,
-      packedUsed: false,
-      strictInvalid: best.strictInvalid,
-      placementFailure: best.placementFailure,
-      nonBoundsGeometryViolation: best.nonBoundsGeometryViolation,
-      overflowMode: best.overflowMode,
-      routingQuality: best.routingQuality,
-      mode: (best.overflowMode ? 'arcOverflow' : 'standard') as MapLayoutMode,
-      ringCenterX: best.ringCenterX,
-      ringCenterY: best.ringCenterY,
+      strictInvalid,
+      placementFailure,
+      nonBoundsGeometryViolation: validation.nonBoundsGeometryViolation,
+      mode: (raw.overflowMode ? 'arcOverflow' : 'standard') as MapLayoutMode,
+      ringCenterX: raw.ringCenter?.x,
+      ringCenterY: raw.ringCenter?.y,
+      ringRadius: raw.ringRadius,
+      conceptMetrics: raw.metrics,
     }
   }
 
@@ -702,45 +426,6 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
     )
   }
 
-  function titleFitsInsideAtRadius(
-    mapRadius: number,
-    plannedLayouts?: ReturnType<typeof featureCalloutPlanAtRadius>['layouts'],
-  ) {
-    const cached = titleInsideAtRadiusCache.get(mapRadius)
-    if (cached !== undefined) return cached
-
-    let innerContentRadius = mapRadius
-    const featureLevels = [
-      ...renderedFeaturesAtRadius(mapRadius),
-      ...constrainCircularFeatureLevels(
-        orfRenderedFeatures,
-        featureLevelLimitAt(mapRadius),
-        false,
-      ),
-    ]
-    for (const feature of featureLevels) {
-      innerContentRadius = Math.min(
-        innerContentRadius,
-        featureRadiusAt(featureLevelBand(feature.level), mapRadius) - CIRCULAR_FEATURE_HALF_WIDTH_PX,
-      )
-    }
-    for (const layout of (plannedLayouts ?? featureCalloutPlanAtRadius(mapRadius).layouts).values()) {
-      if (!layout || layout.kind !== 'inner') continue
-      const dx = layout.labelPoint.x - centerX
-      const dy = layout.labelPoint.y - centerY
-      innerContentRadius = Math.min(
-        innerContentRadius,
-        Math.hypot(dx, dy) - featureInlineFontSizePx,
-      )
-    }
-    const fits = circularMapTitleFitsInsideRing({
-      innerContentRadius,
-      titleWidth: titleTextWidthEstimate,
-    })
-    titleInsideAtRadiusCache.set(mapRadius, fits)
-    return fits
-  }
-
   function featureCalloutPlanAtRadius(mapRadius: number) {
     if (!displaySettings.features.labelsVisible) {
       return {
@@ -748,7 +433,7 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
           string,
           ReturnType<typeof featureInnerLabelAtRadius> | {
             kind: 'outer'
-            callout: ReturnType<typeof layoutEnzymeCallouts>[number]
+            callout: EnzymeCallout
             renderLevel: number
           }
         >(),
@@ -799,8 +484,47 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
     )
 
     const occupancy = new Map<number, Array<{ start: number; end: number }>>()
-    const layouts = new Map<string, ReturnType<typeof featureInnerLabelAtRadius> | { kind: 'outer'; callout: ReturnType<typeof layoutEnzymeCallouts>[number]; renderLevel: number }>()
+    const layouts = new Map<string, ReturnType<typeof featureInnerLabelAtRadius> | { kind: 'outer'; callout: EnzymeCallout; renderLevel: number }>()
     const outerFeatureInfos: FeatureRenderInfo[] = []
+    const glyphReach = featureInlineFontSizePx / 2 + 1
+    const textBands: Array<{ start: number; end: number; inner: number; outer: number }> = []
+    const placedLeaders: Array<{ position: number; inner: number; outer: number }> = []
+
+    function glyphSpanBp(name: string, labelRadius: number) {
+      const width = name.length * featureInlineFontSizePx * 0.56
+      const sweep = circularMapSweepRadians(record.topology) * Math.max(labelRadius, 1)
+      return (width / Math.max(sweep, 1)) * record.sequence.length
+    }
+
+    function textBand(midpoint: number, name: string, labelRadius: number) {
+      const span = glyphSpanBp(name, labelRadius)
+      return {
+        start: midpoint - span / 2,
+        end: midpoint + span / 2,
+        inner: labelRadius - glyphReach,
+        outer: labelRadius + glyphReach,
+      }
+    }
+
+    function leaderHitsText(
+      leader: { position: number; inner: number; outer: number },
+      band: { start: number; end: number; inner: number; outer: number },
+    ) {
+      if (leader.inner - CIRCULAR_LEADER_INK_CLEARANCE_PX >= band.outer) return false
+      if (leader.outer + CIRCULAR_LEADER_INK_CLEARANCE_PX <= band.inner) return false
+      const pad = (CIRCULAR_LEADER_INK_CLEARANCE_PX / (circularMapSweepRadians(record.topology) * Math.max(band.outer, 1))) * record.sequence.length
+      return rangesOverlap(leader.position - pad, leader.position + pad, band.start, band.end)
+    }
+
+    for (const info of labelSegments) {
+      if (!featureLabelFitsAtRadius(info, mapRadius)) continue
+      textBands.push(textBand((info.start + info.end) / 2, featureDisplayName(info.feature), featureRadiusAt(info.level, mapRadius)))
+    }
+    for (const gap of gapLabelConnectors.values()) {
+      const feature = labelableFeatures.find((info) => info.feature.id === gap.featureId)?.feature
+      if (!feature) continue
+      textBands.push(textBand((gap.start + gap.end) / 2, featureDisplayName(feature), featureRadiusAt(gap.level, mapRadius)))
+    }
 
     radiusFeatures.forEach((info) => {
       const occupied = occupancy.get(info.level * 2) ?? []
@@ -847,8 +571,22 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
         const label = featureInnerLabelAtRadius(info, candidate.radialUnits, candidate.withLine, mapRadius)
         const occupied = occupancy.get(candidate.key) ?? []
         if (occupied.some((range) => rangesOverlap(label.labelStart, label.labelEnd, range.start, range.end))) continue
+        const midpoint = (info.start + info.end) / 2
+        const labelRadius = Math.hypot(label.labelPoint.x - centerX, label.labelPoint.y - centerY)
+        const band = textBand(midpoint, featureDisplayName(info.feature), labelRadius)
+        if (placedLeaders.some((leader) => leaderHitsText(leader, band))) continue
+        const leader = label.withLine
+          ? {
+              position: midpoint,
+              inner: Math.hypot(label.leaderEnd.x - centerX, label.leaderEnd.y - centerY),
+              outer: Math.hypot(label.anchor.x - centerX, label.anchor.y - centerY),
+            }
+          : null
+        if (leader && textBands.some((existing) => leaderHitsText(leader, existing))) continue
         occupied.push({ start: label.labelStart, end: label.labelEnd })
         occupancy.set(candidate.key, occupied)
+        textBands.push(band)
+        if (leader) placedLeaders.push(leader)
         layouts.set(info.segmentId, label)
         return
       }
@@ -877,11 +615,8 @@ export function createCircularMapLayoutHelpers(scope: CircularMapLayoutHelperSco
     rangesOverlap,
     featureSitesForOuterFeatures,
     externalFeatureCandidates,
-    runStrictCircularLayout,
-    calloutLayoutInput,
     routableCombinedCallouts,
     renderedFeaturesAtRadius,
-    titleFitsInsideAtRadius,
     featureCalloutPlanAtRadius,
   }
 }

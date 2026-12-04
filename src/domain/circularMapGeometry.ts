@@ -3,6 +3,9 @@ import type { Topology } from './types'
 /** Open gap at 12 o'clock for linear sequences shown in circular map mode. */
 export const LINEAR_HORSESHOE_GAP_DEG = 20
 
+/** Distance from the nominal circular ring radius to either backbone path. */
+export const CIRCULAR_BACKBONE_HALF_WIDTH_PX = 3
+
 export function circularMapSweepRadians(topology: Topology = 'circular') {
   if (topology === 'circular') return Math.PI * 2
   return Math.PI * 2 - (LINEAR_HORSESHOE_GAP_DEG * Math.PI) / 180

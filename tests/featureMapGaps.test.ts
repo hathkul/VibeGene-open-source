@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildFeatureGapConnectors, shouldSkipFeatureGapConnector } from '../src/domain/featureMapGaps'
-import { layoutCircularEllipticCalloutsStrict } from '../src/domain/circularEllipticRouter'
+import { layoutCircularConceptCalloutsStrict } from '../src/domain/circularConceptRouter'
 import { circularMapAngle } from '../src/domain/circularMapGeometry'
 import type { EnzymeCalloutLayoutInput } from '../src/domain/mapLayout'
 import type { RestrictionSite } from '../src/domain/types'
@@ -76,6 +76,34 @@ describe('featureMapGaps', () => {
     expect(connectors).toEqual([{ featureId: 'joined', start: 200, end: 300, level: 0, strand: 'forward' }])
   })
 
+  it('does not draw a join across another feature on the same track', () => {
+    const connectors = buildFeatureGapConnectors(
+      [
+        { featureId: 'mature', start: 5270, end: 5277, level: 0, strand: 'forward', locationCount: 2 },
+        { featureId: 'fap', start: 5277, end: 5684, level: 0, strand: 'forward', locationCount: 1 },
+        { featureId: 'mature', start: 5684, end: 5714, level: 0, strand: 'forward', locationCount: 2 },
+      ],
+      5885,
+    )
+    expect(connectors).toEqual([])
+  })
+
+  it('keeps the empty parts of a join when another feature covers only the middle', () => {
+    const connectors = buildFeatureGapConnectors(
+      [
+        { featureId: 'joined', start: 100, end: 200, level: 0, strand: 'forward', locationCount: 2 },
+        { featureId: 'insert', start: 250, end: 300, level: 0, strand: 'forward', locationCount: 1 },
+        { featureId: 'joined', start: 400, end: 500, level: 0, strand: 'forward', locationCount: 2 },
+        { featureId: 'inner', start: 220, end: 280, level: 1, strand: 'forward', locationCount: 1 },
+      ],
+      1000,
+    )
+    expect(connectors).toEqual([
+      { featureId: 'joined', start: 200, end: 250, level: 0, strand: 'forward' },
+      { featureId: 'joined', start: 300, end: 400, level: 0, strand: 'forward' },
+    ])
+  })
+
   it('connects reverse-strand locations in ascending coordinate order', () => {
     const connectors = buildFeatureGapConnectors([
       { featureId: 'reverse', start: 100, end: 200, level: 0, strand: 'reverse', locationCount: 2 },
@@ -122,15 +150,13 @@ describe('topology remaps callout anchors', () => {
       centerY: center,
       radius: 220,
       outerFeatureOffset: 18,
-      balanceRing: false,
-      radialImplodeEnabled: false,
-      raySlideEnabled: false,
     }
   }
 
   it('moves labels near start/end when switching circular → linear horseshoe', () => {
-    const circular = layoutCircularEllipticCalloutsStrict(input('circular')).callouts
-    const linear = layoutCircularEllipticCalloutsStrict(input('linear')).callouts
+    const circular = layoutCircularConceptCalloutsStrict(input('circular')).callouts
+    const linearRoute = layoutCircularConceptCalloutsStrict(input('linear'))
+    const linear = linearRoute.callouts
     expect(circular).toHaveLength(3)
     expect(linear).toHaveLength(3)
 
@@ -140,7 +166,7 @@ describe('topology remaps callout anchors', () => {
       // Anchors must rematerialize on the horseshoe angle, not reuse full-circle rays.
       expect(linearCallout!.anchor.x).not.toBeCloseTo(callout.anchor.x, 5)
       const expected = circularMapAngle(callout.site.start, 3600, 'linear')
-      const actual = Math.atan2(linearCallout!.anchor.y - 450, linearCallout!.anchor.x - 450)
+      const actual = Math.atan2(linearCallout!.anchor.y - linearRoute.ringCenter.y, linearCallout!.anchor.x - linearRoute.ringCenter.x)
       const delta = Math.atan2(Math.sin(actual - expected), Math.cos(actual - expected))
       expect(Math.abs(delta)).toBeLessThan(0.05)
     }

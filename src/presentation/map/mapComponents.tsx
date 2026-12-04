@@ -4,7 +4,7 @@ import { enzymeLabelTextClassName, type EnzymeLabelDisplayStyle } from '../../do
 import { enzymeNamesFromLabel, resolveEnzymeNameFromLabelClick } from '../../domain/enzymeLabel'
 import { featureNoColorStripeThickness } from '../../domain/featureAppearance'
 import { measureTextWidthPx, SELECTED_PRIMER_MAP_COLOR } from './mapPrimitives'
-import { mapCalloutLabelParts, mapCalloutLabelWidth, type MapCalloutKind } from './mapCalloutLabel'
+import { CIRCULAR_ENZYME_LABEL_FAR_PADDING_PX, MAP_CALLOUT_LABEL_RUN_GAP, mapCalloutBadgeCornerRadius, mapCalloutLabelParts, mapCalloutLabelWidth, type MapCalloutKind } from './mapCalloutLabel'
 import type { StrandPairSelection } from '../../domain/sequence'
 
 /** Draws strand-specific cut endpoints across the linear map tracks. */
@@ -39,9 +39,10 @@ export function MapCalloutLabelContent({ label, kind, anchor }: { label: string;
   const { name, coordinate, coordinateFirst } = mapCalloutLabelParts(label, kind, anchor)
   if (!coordinate) return <>{name}</>
   const coordinateSpan = <tspan fontWeight={400}>{coordinate}</tspan>
+  const gap = MAP_CALLOUT_LABEL_RUN_GAP
   return coordinateFirst
-    ? <>{coordinateSpan}{'\u00a0\u00a0\u00a0'}{name}</>
-    : <>{name}{'\u00a0\u00a0\u00a0'}{coordinateSpan}</>
+    ? <>{coordinateSpan}{gap}{name}</>
+    : <>{name}{gap}{coordinateSpan}</>
 }
 
 /**
@@ -120,6 +121,11 @@ export function SelectedMapCalloutLabel({
   fontWeight,
   textClassName,
   mapCalloutKind,
+  leaderFacingPadding,
+  leaderConnectorY,
+  leaderConnectorX,
+  backgroundBox,
+  trimFarEdgeToGlyph = false,
 }: {
   label: string
   x: number
@@ -129,36 +135,108 @@ export function SelectedMapCalloutLabel({
   fontWeight: number
   textClassName?: string
   mapCalloutKind?: MapCalloutKind
+  leaderFacingPadding?: number
+  leaderConnectorY?: number
+  leaderConnectorX?: number
+  backgroundBox?: { left: number; right: number; top: number; bottom: number }
+  trimFarEdgeToGlyph?: boolean
 }) {
+  const selectedTextRef = useRef<SVGTextElement>(null)
+  const farSource = textAnchor === 'start' ? backgroundBox?.right : backgroundBox?.left
+  const measurementKey = `${label}\u0000${textAnchor}\u0000${x}\u0000${fontSize}\u0000${fontWeight}\u0000${textClassName ?? ''}\u0000${farSource ?? ''}`
+  const [measuredFarEdge, setMeasuredFarEdge] = useState<{ key: string; offset: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!trimFarEdgeToGlyph || farSource === undefined || textAnchor === 'middle') return
+    const text = selectedTextRef.current
+    if (!text) return
+    try {
+      const bounds = text.getBBox()
+      if (bounds.width <= 0) return
+      const edge = textAnchor === 'start'
+        ? bounds.x + bounds.width + CIRCULAR_ENZYME_LABEL_FAR_PADDING_PX
+        : bounds.x - CIRCULAR_ENZYME_LABEL_FAR_PADDING_PX
+      setMeasuredFarEdge({ key: measurementKey, offset: edge - farSource })
+    } catch {
+      // Keep the routed background box if SVG metrics are unavailable.
+    }
+  }, [farSource, measurementKey, textAnchor, trimFarEdgeToGlyph])
+  const measuredForCurrentLabel = measuredFarEdge?.key === measurementKey ? measuredFarEdge : null
+  const adjustedBackgroundBox = backgroundBox && measuredForCurrentLabel
+    ? textAnchor === 'start'
+      ? { ...backgroundBox, right: Math.min(backgroundBox.right, backgroundBox.right + measuredForCurrentLabel.offset) }
+      : textAnchor === 'end'
+        ? { ...backgroundBox, left: Math.max(backgroundBox.left, backgroundBox.left + measuredForCurrentLabel.offset) }
+        : backgroundBox
+    : backgroundBox
   const font = `${mapCalloutKind ? Math.max(400, fontWeight) : fontWeight} ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`
-  const textWidth = mapCalloutKind
-    ? mapCalloutLabelWidth(label, mapCalloutKind, (text) => measureTextWidthPx(text, font, 7))
-    : measureTextWidthPx(label, font, 7)
+  const textWidth = adjustedBackgroundBox
+    ? adjustedBackgroundBox.right - adjustedBackgroundBox.left
+    : mapCalloutKind
+      ? mapCalloutLabelWidth(label, mapCalloutKind, (text) => measureTextWidthPx(text, font, 7))
+      : measureTextWidthPx(label, font, 7)
   const padX = 7
+  const nearPadX = leaderFacingPadding ?? padX
+  const farPadX = padX
   const padY = 4
   const height = fontSize + padY * 2
-  const width = textWidth + padX * 2
-  const left =
-    textAnchor === 'end' ? x - textWidth - padX : textAnchor === 'middle' ? x - width / 2 : x - padX
-  const top = y - height / 2
+  const width = textWidth + nearPadX + farPadX
+  const left = adjustedBackgroundBox ? adjustedBackgroundBox.left : textAnchor === 'end'
+    ? x - textWidth - farPadX
+    : textAnchor === 'middle'
+      ? x - width / 2
+      : x - nearPadX
+  const top = adjustedBackgroundBox?.top ?? y - height / 2
+  const rectHeight = adjustedBackgroundBox ? adjustedBackgroundBox.bottom - adjustedBackgroundBox.top : height
+  const rectWidth = adjustedBackgroundBox ? adjustedBackgroundBox.right - adjustedBackgroundBox.left : width
+  const rectLeft = adjustedBackgroundBox ? adjustedBackgroundBox.left : left
+  const nearTextInset = textAnchor === 'start'
+    ? x - rectLeft
+    : textAnchor === 'end'
+      ? rectLeft + rectWidth - x
+      : 0
+  const nearRadius = adjustedBackgroundBox ? Math.min(6, nearTextInset + 1.5) : 6
+  const farRadius = adjustedBackgroundBox ? 4 : 6
+  let leftRadius = textAnchor === 'end' ? farRadius : nearRadius
+  let rightRadius = textAnchor === 'end' ? nearRadius : farRadius
+  if (adjustedBackgroundBox && leaderConnectorX !== undefined && leaderConnectorY !== undefined) {
+    const epsilon = 0.75
+    if (Math.abs(leaderConnectorX - rectLeft) <= epsilon) {
+      leftRadius = Math.min(leftRadius, leaderConnectorY - top, top + rectHeight - leaderConnectorY)
+    }
+    if (Math.abs(leaderConnectorX - (rectLeft + rectWidth)) <= epsilon) {
+      rightRadius = Math.min(rightRadius, leaderConnectorY - top, top + rectHeight - leaderConnectorY)
+    }
+    if (Math.abs(leaderConnectorY - top) <= epsilon || Math.abs(leaderConnectorY - (top + rectHeight)) <= epsilon) {
+      leftRadius = Math.min(leftRadius, leaderConnectorX - rectLeft)
+      rightRadius = Math.min(rightRadius, rectLeft + rectWidth - leaderConnectorX)
+    }
+  }
+  leftRadius = Math.max(0, Math.min(leftRadius, rectHeight / 2, rectWidth / 2))
+  rightRadius = Math.max(0, Math.min(rightRadius, rectHeight / 2, rectWidth / 2))
+  const compactBackgroundPath = adjustedBackgroundBox
+    ? `M ${rectLeft + leftRadius} ${top} H ${rectLeft + rectWidth - rightRadius} Q ${rectLeft + rectWidth} ${top} ${rectLeft + rectWidth} ${top + rightRadius} V ${top + rectHeight - rightRadius} Q ${rectLeft + rectWidth} ${top + rectHeight} ${rectLeft + rectWidth - rightRadius} ${top + rectHeight} H ${rectLeft + leftRadius} Q ${rectLeft} ${top + rectHeight} ${rectLeft} ${top + rectHeight - leftRadius} V ${top + leftRadius} Q ${rectLeft} ${top} ${rectLeft + leftRadius} ${top} Z`
+    : null
   return (
     <>
-      <rect
-        className="primer-callout-selected-badge"
-        x={left}
-        y={top}
-        width={width}
-        height={height}
-        rx={6}
-        ry={6}
-        fill={SELECTED_PRIMER_MAP_COLOR}
-      />
+      {compactBackgroundPath
+        ? <path className="primer-callout-selected-badge" d={compactBackgroundPath} fill={SELECTED_PRIMER_MAP_COLOR} />
+        : <rect
+            className="primer-callout-selected-badge"
+            x={rectLeft}
+            y={top}
+            width={rectWidth}
+            height={rectHeight}
+            rx={mapCalloutBadgeCornerRadius(top, top + rectHeight, leaderConnectorY ?? top + rectHeight / 2)}
+            ry={mapCalloutBadgeCornerRadius(top, top + rectHeight, leaderConnectorY ?? top + rectHeight / 2)}
+            fill={SELECTED_PRIMER_MAP_COLOR}
+          />}
       <text
         x={x}
         y={y}
         textAnchor={textAnchor}
         dominantBaseline={mapCalloutKind ? 'alphabetic' : 'middle'}
         dy={mapCalloutKind ? '0.35em' : undefined}
+        ref={trimFarEdgeToGlyph && adjustedBackgroundBox ? selectedTextRef : undefined}
         className={textClassName}
         style={{ fontSize, fontWeight, fill: 'var(--app-selection-text)' }}
       >
@@ -175,6 +253,10 @@ export function SelectedPrimerMapLabel(props: {
   textAnchor: 'start' | 'end' | 'middle'
   fontSize: number
   fontWeight: number
+  leaderFacingPadding?: number
+  leaderConnectorY?: number
+  leaderConnectorX?: number
+  backgroundBox?: { left: number; right: number; top: number; bottom: number }
 }) {
   return <SelectedMapCalloutLabel {...props} mapCalloutKind="primer" />
 }

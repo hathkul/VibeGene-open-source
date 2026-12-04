@@ -737,20 +737,34 @@ function BridgeSchemaDiagram({ fusion }: { fusion: BridgeFusionResult }) {
   )
 }
 
-function fragmentAmplicons(fragment: PcrFragmentState): PcrAmplicon[] {
+function fragmentAmplicons(
+  fragment: PcrFragmentState,
+  hybridization: PrimerHybridizationParams,
+): PcrAmplicon[] {
   if (!fragment.templateRecord) return []
   if (!normalizeDna(fragment.forwardPrimer.sequence) || !normalizeDna(fragment.reversePrimer.sequence)) return []
-  return listPcrAmplicons(fragment.templateRecord, fragment.forwardPrimer, fragment.reversePrimer)
+  return listPcrAmplicons(
+    fragment.templateRecord,
+    fragment.forwardPrimer,
+    fragment.reversePrimer,
+    hybridization,
+  )
 }
 
-function selectedAmpliconFor(fragment: PcrFragmentState): PcrAmplicon | null {
-  const amplicons = fragmentAmplicons(fragment)
+function selectedAmpliconFor(
+  fragment: PcrFragmentState,
+  hybridization: PrimerHybridizationParams,
+): PcrAmplicon | null {
+  const amplicons = fragmentAmplicons(fragment, hybridization)
   const selectedId = effectivePcrAmpliconId(amplicons, fragment.selectedAmpliconId)
   return amplicons.find((amplicon) => amplicon.id === selectedId) ?? null
 }
 
-function selectedAmpliconIdFor(fragment: PcrFragmentState): string | null {
-  return effectivePcrAmpliconId(fragmentAmplicons(fragment), fragment.selectedAmpliconId)
+function selectedAmpliconIdFor(
+  fragment: PcrFragmentState,
+  hybridization: PrimerHybridizationParams,
+): string | null {
+  return effectivePcrAmpliconId(fragmentAmplicons(fragment, hybridization), fragment.selectedAmpliconId)
 }
 
 function acknowledgeLargePcrProducts(productSizes: readonly number[]): boolean {
@@ -758,9 +772,12 @@ function acknowledgeLargePcrProducts(productSizes: readonly number[]): boolean {
   return !message || window.confirm(message)
 }
 
-function fragmentAmplifyRange(fragment: PcrFragmentState): { start: number; end: number } | null {
+function fragmentAmplifyRange(
+  fragment: PcrFragmentState,
+  hybridization: PrimerHybridizationParams,
+): { start: number; end: number } | null {
   if (fragment.selectedRange) return fragment.selectedRange
-  const amplicon = selectedAmpliconFor(fragment)
+  const amplicon = selectedAmpliconFor(fragment, hybridization)
   if (amplicon) return { start: amplicon.regionStart, end: amplicon.regionEnd }
   return null
 }
@@ -860,12 +877,12 @@ export function PcrDialog({
           }
         : configuredActiveFragment
       if (!configured) return null
-      const amplicon = selectedAmpliconFor(configured)
+      const amplicon = selectedAmpliconFor(configured, primerHybridization)
       return amplicon
         ? { ...configured, selectedRange: { start: amplicon.regionStart, end: amplicon.regionEnd } }
         : configured
     },
-    [activeMassTemplate, configuredActiveFragment],
+    [activeMassTemplate, configuredActiveFragment, primerHybridization],
   )
 
   useLayoutEffect(() => {
@@ -918,7 +935,7 @@ export function PcrDialog({
   const fragmentProducts = useMemo(() => {
     const products: BridgeFragmentProduct[] = []
     fragments.forEach((fragment, index) => {
-      const amplicon = selectedAmpliconFor(fragment)
+      const amplicon = selectedAmpliconFor(fragment, primerHybridization)
       if (!fragment.templateRecord || !amplicon) return
       products.push({
         index,
@@ -933,7 +950,7 @@ export function PcrDialog({
       })
     })
     return products
-  }, [fragments])
+  }, [fragments, primerHybridization])
 
   const fusion = useMemo(
     () =>
@@ -1037,8 +1054,8 @@ export function PcrDialog({
     [fusion, fragmentProducts, fusedForwardPrimer, fusedReversePrimer],
   )
 
-  const activeAmplicons = activeFragment ? fragmentAmplicons(activeFragment) : []
-  const activeSelectedAmplicon = activeFragment ? selectedAmpliconFor(activeFragment) : null
+  const activeAmplicons = activeFragment ? fragmentAmplicons(activeFragment, primerHybridization) : []
+  const activeSelectedAmplicon = activeFragment ? selectedAmpliconFor(activeFragment, primerHybridization) : null
 
   const selectedSourceOption =
     activePart === 'fused' || !activeFragment?.templateRecord
@@ -1310,20 +1327,20 @@ export function PcrDialog({
       inputs.push({
         index,
         template: fragment.templateRecord,
-        selectedRange: fragmentAmplifyRange(fragment),
+        selectedRange: fragmentAmplifyRange(fragment, primerHybridization),
         forwardPrimer: fragment.forwardPrimer,
         reversePrimer: fragment.reversePrimer,
-        ready: Boolean(selectedAmpliconFor(fragment)),
+        ready: Boolean(selectedAmpliconFor(fragment, primerHybridization)),
       })
     })
     return inputs
-  }, [fragments])
+  }, [fragments, primerHybridization])
 
   const shortAmplifyWarnings = useMemo(() => {
     const minBp = minBridgeAmplifyBp()
     const warnings: string[] = []
     for (const fragment of fragments) {
-      const range = fragmentAmplifyRange(fragment)
+      const range = fragmentAmplifyRange(fragment, primerHybridization)
       if (!range || !fragment.templateRecord) continue
       const length = range.end - range.start
       if (length > 0 && length < minBp) {
@@ -1334,7 +1351,7 @@ export function PcrDialog({
       }
     }
     return warnings
-  }, [fragments])
+  }, [fragments, primerHybridization])
 
   const oeOverlapPrimerTargets = useMemo(
     () =>
@@ -1448,7 +1465,7 @@ export function PcrDialog({
       )
       const candidateFragmentProducts: BridgeFragmentProduct[] = []
       candidateFragments.forEach((fragment, index) => {
-        const amplicon = selectedAmpliconFor(fragment)
+        const amplicon = selectedAmpliconFor(fragment, primerHybridization)
         if (!fragment.templateRecord || !amplicon) return
         candidateFragmentProducts.push({
           index,
@@ -1468,7 +1485,7 @@ export function PcrDialog({
           })
         : null
       const simpleFragment = candidateFragments[massTemplateSlot]
-      const simpleAmplicon = simpleFragment ? selectedAmpliconFor(simpleFragment) : null
+      const simpleAmplicon = simpleFragment ? selectedAmpliconFor(simpleFragment, primerHybridization) : null
       const ready = overlapMode
         ? Boolean(
             candidateFusion?.ready &&
@@ -1503,6 +1520,7 @@ export function PcrDialog({
   }, [
     fragments,
     fusedForwardPrimer.sequence,
+    primerHybridization,
     fusedReversePrimer.sequence,
     includedMassTemplateChoices,
     massMode,
@@ -2127,7 +2145,7 @@ export function PcrDialog({
                         activeAmplicons.map((amplicon) => (
                           <tr
                             key={amplicon.id}
-                            className={activeFragment && selectedAmpliconIdFor(activeFragment) === amplicon.id ? 'is-selected' : ''}
+                            className={activeFragment && selectedAmpliconIdFor(activeFragment, primerHybridization) === amplicon.id ? 'is-selected' : ''}
                             onClick={() =>
                               activeFragmentIndex >= 0 &&
                               updateFragment(activeFragmentIndex, {
