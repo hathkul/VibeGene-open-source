@@ -1,6 +1,6 @@
 [package]
 name = "vibegene"
-version = "1.7.3"
+version = "1.8.2"
 description = "VibeGene — local-first plasmid and sequence workbench"
 authors = ["VibeGene"]
 license = "MIT"

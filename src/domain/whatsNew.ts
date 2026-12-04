@@ -13,8 +13,16 @@ export type WhatsNewSection = {
 
 export const WHATS_NEW_SECTIONS: WhatsNewSection[] = [
   {
-    title: 'Search in Database',
-    body: 'Find sequences, primers, and coding sequences in the Database window. Search within the current location or across the Database to get to the items you need faster.',
+    title: 'Faster, redesigned circular maps',
+    body: 'The old, inefficient circular map router has been replaced with a much faster one that produces cleaner, more readable plasmid maps, especially when many labels are present.',
+  },
+  {
+    title: 'Improved sequence display',
+    body: 'Feature labels and primers are arranged more clearly, with fixes to feature highlighting in aligned sequences.',
+  },
+  {
+    title: 'More consistent PCR and cloning previews',
+    body: 'PCR products, cloning workflows, and simulated gels now use your selected primer hybridization settings, so they better match the primer binding sites shown in the sequence view.',
   },
 ]
 

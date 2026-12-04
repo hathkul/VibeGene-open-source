@@ -14,9 +14,10 @@ export function WhatsNewDialog({ onDismiss }: WhatsNewDialogProps) {
         aria-labelledby="whats-new-title"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <h3 id="whats-new-title">{WHATS_NEW_VERSION} — Search in Database</h3>
+        <h3 id="whats-new-title">{WHATS_NEW_VERSION} — Faster, clearer plasmid maps</h3>
         <p className="whats-new-lead">
-          VibeGene <strong>{WHATS_NEW_VERSION}</strong> adds search to the Database window.
+          VibeGene <strong>{WHATS_NEW_VERSION}</strong> improves plasmid maps, sequence display,
+          and PCR and cloning previews.
         </p>
 
         <div className="whats-new-scroll">

@@ -587,7 +587,7 @@ fn remove_legacy_service_worker() {
   // Remove only WebView2's old service-worker store, preserving IndexedDB,
   // local storage, projects, and preferences on the existing app origin.
   let service_worker = PathBuf::from(local_app_data)
-    .join("com.example.vibegene")
+    .join("science.chumakov.vibegene")
     .join("EBWebView")
     .join("Default")
     .join("Service Worker");

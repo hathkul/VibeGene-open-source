@@ -1,13 +1,14 @@
 // Web releases may be newer than the separately published desktop builds.
 const DESKTOP_VERSION = '1.8.0'
-const WINDOWS_DESKTOP_VERSION = '1.7.2'
+const MAC_DESKTOP_VERSION = '1.8.2'
+const WINDOWS_DESKTOP_VERSION = '1.8.0'
 
 /** Standalone app installers served from /downloads on the web app. */
 export const DESKTOP_DOWNLOADS = [
   {
     id: 'mac',
-    label: `macOS Apple silicon, v${DESKTOP_VERSION} (.dmg)`,
-    href: `/downloads/VibeGene_${DESKTOP_VERSION}_aarch64.dmg`,
+    label: `macOS Apple silicon, v${MAC_DESKTOP_VERSION} (.dmg)`,
+    href: `/downloads/VibeGene_${MAC_DESKTOP_VERSION}_aarch64.dmg`,
   },
   {
     id: 'windows-setup',

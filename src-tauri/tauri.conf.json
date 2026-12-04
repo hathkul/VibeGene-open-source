@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "VibeGene",
-  "version": "1.7.3",
-  "identifier": "com.example.vibegene",
+  "version": "1.8.2",
+  "identifier": "science.chumakov.vibegene",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -37,7 +37,7 @@
         "mimeType": "application/vnd.snapgene.dna",
         "rank": "Default",
         "exportedType": {
-          "identifier": "com.example.vibegene.dna",
+          "identifier": "science.chumakov.vibegene.dna",
           "conformsTo": ["public.data"]
         }
       },
@@ -49,7 +49,7 @@
         "mimeType": "application/vnd.snapgene.protein",
         "rank": "Default",
         "exportedType": {
-          "identifier": "com.example.vibegene.prot",
+          "identifier": "science.chumakov.vibegene.prot",
           "conformsTo": ["public.data"]
         }
       },
@@ -61,7 +61,7 @@
         "mimeType": "chemical/seq-na-genbank",
         "rank": "Alternate",
         "exportedType": {
-          "identifier": "com.example.vibegene.genbank",
+          "identifier": "science.chumakov.vibegene.genbank",
           "conformsTo": ["public.plain-text", "public.data"]
         }
       },
@@ -73,7 +73,7 @@
         "mimeType": "chemical/seq-aa-genpept",
         "rank": "Alternate",
         "exportedType": {
-          "identifier": "com.example.vibegene.genpept",
+          "identifier": "science.chumakov.vibegene.genpept",
           "conformsTo": ["public.plain-text", "public.data"]
         }
       },
@@ -85,7 +85,7 @@
         "mimeType": "chemical/seq-na-fasta",
         "rank": "Alternate",
         "exportedType": {
-          "identifier": "com.example.vibegene.fasta",
+          "identifier": "science.chumakov.vibegene.fasta",
           "conformsTo": ["public.plain-text", "public.data"]
         }
       },
@@ -97,7 +97,7 @@
         "mimeType": "chemical/seq-aa-fasta",
         "rank": "Alternate",
         "exportedType": {
-          "identifier": "com.example.vibegene.protein-fasta",
+          "identifier": "science.chumakov.vibegene.protein-fasta",
           "conformsTo": ["public.plain-text", "public.data"]
         }
       },
