@@ -1,7 +1,7 @@
 // Web releases may be newer than the separately published desktop builds.
 const DESKTOP_VERSION = '1.8.0'
 const MAC_DESKTOP_VERSION = '1.8.2'
-const WINDOWS_DESKTOP_VERSION = '1.8.0'
+const WINDOWS_DESKTOP_VERSION = '1.8.2'
 
 /** Standalone app installers served from /downloads on the web app. */
 export const DESKTOP_DOWNLOADS = [
